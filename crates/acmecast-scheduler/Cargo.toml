@@ -1,0 +1,30 @@
+[package]
+name = "acmecast-scheduler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "定时调度引擎：cron 触发与证书到期扫描，触发判定、去重与启动委派"
+
+[dependencies]
+acmecast-core.workspace = true
+acmecast-pipeline.workspace = true
+acmecast-store.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+sea-orm.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# 引擎测试需要跑真实迁移（内存 SQLite）与构造流水线输入。
+serde_json.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

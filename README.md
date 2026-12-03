@@ -1,6 +1,6 @@
-# acmecast
+# AcmeCast
 
-证书自动签发与部署系统：以 ACME 协议向 Let's Encrypt（或自建 CA）申请证书，
+AcmeCast 是证书自动签发与部署系统：以 ACME 协议向 Let's Encrypt（或自建 CA）申请证书，
 按流水线自动完成 DNS 挑战、证书入库与部署到本地/远程目标，并通过 cron 或到期
 扫描自动续期。提供带鉴权的 REST API 与 OpenAPI 文档，为前端 SPA 与第三方集成
 提供统一入口。
@@ -10,6 +10,9 @@
 
 ## 快速开始（Docker）
 
+直接使用官方已发布的镜像 `ghcr.io/jetsung/acmecast:latest`，无需本地构建；
+自建镜像（`acmecast:dev`）可替换同名位置，见[从源码构建](#从源码构建)。
+
 ```bash
 # 1. 生成两把必需密钥（务必妥善保存：更换加密密钥会使已存凭据无法解密）
 export ACMECAST_JWT_SECRET="$(openssl rand -base64 32)"
@@ -17,7 +20,7 @@ export ACMECAST_CREDENTIAL_KEY="$(openssl rand -base64 32)"
 
 # 2. 生成管理员口令哈希（镜像内子命令，运行环境无需 Rust 工具链）
 #    输出第一行为哈希值（末尾另有提示行，不可捕获），复制第一行后设置：
-docker run --rm acmecast:dev hash-password --password '你的口令'
+docker run --rm ghcr.io/jetsung/acmecast:latest hash-password --password '你的口令'
 export ACMECAST_ADMIN_PASSWORD_HASH='$argon2id$...<粘贴输出的第一行>'
 
 # 3. 启动（数据目录挂载到宿主机；容器以 uid 65532 运行，目录需可写）
@@ -28,7 +31,7 @@ docker run -d --name acmecast \
   -e ACMECAST_JWT_SECRET \
   -e ACMECAST_CREDENTIAL_KEY \
   -e ACMECAST_ADMIN_PASSWORD_HASH \
-  acmecast:dev
+  ghcr.io/jetsung/acmecast:latest
 
 # 4. 验证
 curl http://127.0.0.1:8080/healthz          # -> ok
@@ -45,7 +48,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/pipelines
 `acmecast`。
 
 ```bash
-docker compose -f docker/compose.yaml up -d      # 首次会按需构建 acmecast:dev
+docker compose -f docker/compose.yaml up -d      # 默认拉取官方镜像 ghcr.io/jetsung/acmecast:dev
 docker compose -f docker/compose.yaml logs -f
 ```
 
@@ -58,17 +61,17 @@ docker compose -f docker/compose.yaml logs -f
 
 ```bash
 cargo build --release -p acmecast-server
-# 静态链接的 Docker 镜像（见 Dockerfile）
-docker build -t acmecast:dev .
+# 静态链接的 Docker 镜像：中国网络环境用 CN.Dockerfile（国内镜像源），
+# 国际/上线构建用 Dockerfile（官方源），二者除镜像源配置外一致
+docker build -f docker/CN.Dockerfile -t acmecast:dev .
 ```
 
-中国网络环境下构建镜像默认走阿里云 apt 源与 rsproxy 镜像；上线构建请传
-`--build-arg USE_CN_MIRROR=false`，产物不含任何镜像源配置。镜像分层与
+镜像源配置只进 builder 层，运行镜像不含任何镜像源或代理配置。镜像分层与
 `.dockerignore` 细节见 [docs/14-docker-image.md](docs/14-docker-image.md)。
 
 ## 配置
 
-全部通过环境变量配置，均带默认值；除特别标注外为可选。
+全部通过环境变量配置，均带默认值；除特别标注外为可选。完整配置项（代理、网络超时、传播等待、缓存、调度时区等）见 [配置参考](docs/03-configuration.md)。
 
 ### 基础
 
@@ -79,6 +82,7 @@ docker build -t acmecast:dev .
 | `ACMECAST_DATABASE_URL` | 数据目录下 SQLite | 连接串（见下「数据库」） |
 | `ACMECAST_STATIC_DIR` | 未设置 | 前端静态资源目录；未设置时不托管（仅 API） |
 | `ACMECAST_BODY_LIMIT_BYTES` | `2097152` | 请求体体积上限 |
+| `ACMECAST_TIMEZONE` | 服务器本地时区 | cron 触发点的解释时区（IANA 名，如 `Asia/Shanghai`）；全局调度与流水线级调度共用，也可用 `config.toml` 的 `[scheduler] timezone` 配置。缺省跟随操作系统时区：先读标准 `TZ` 环境变量（Docker 部署设 `TZ=Asia/Shanghai` 即可），再读 `/etc/localtime`，均不可得时回退 UTC |
 
 ### 安全（部署前必须核对）
 
@@ -101,8 +105,8 @@ docker build -t acmecast:dev .
 ```
 data/
 ├── acmecast.db      # SQLite（使用外部数据库时无此文件）
-├── certs/           # 证书链 PEM（按内容寻址）
-└── keys/            # 私钥 PEM
+├── config.toml      # 自动生成的配置模板
+└── certs/           # 证书与私钥：ssl/ 活跃、archived/ 归档、revoked/ 吊销
 ```
 
 > 数据目录就是全部持久化状态；备份它（或整卷）即可完整迁移。
@@ -140,9 +144,9 @@ export ACMECAST_DATABASE_URL='mysql://user:pass@db.example.com:3306/acmecast'
 
 ```bash
 # 开发：先起后端，再启动前端 dev server（/api 代理到 8080）
-cd frontend && pnpm install && pnpm dev   # http://localhost:5173
-# 后端接口变更后重新生成 API 类型
-pnpm gen:api
+pnpm -C frontend install   # 首次或 pnpm-lock.yaml 变更后（或 just frontend-install）
+pnpm -C frontend dev       # http://localhost:5173（或 just frontend）
+pnpm -C frontend gen:api   # 后端接口变更后重新生成 API 类型（或 just gen-api，需 8080 在跑）
 ```
 
 页面：仪表盘、证书（列表/详情/多格式下载/吊销）、流水线编排（由任务
@@ -150,12 +154,65 @@ JSON Schema 驱动的动态表单）、运行历史（按步骤分组日志）�
 调度配置。API 类型从 `/api/openapi.json` 生成，后端接口变更后执行
 `pnpm gen:api` 保持同步。
 
+### Favicon 与 LOGO 源同步
+
+浏览器标签页图标与 PWA 资源位于 `frontend/public/`（`favicon.ico`、
+`favicon-16x16.png`、`favicon-32x32.png`、`apple-touch-icon.png`、
+`site.webmanifest`），源自登录页登录框上方的品牌标识（渐变圆角方块
+`#4f63f2 → #7b5bf5` + 白色盾形对勾，见 `frontend/src/pages/Login.tsx` 的
+`Brand` 组件），以 512×512 SVG 矢量源光栅化后提交仓库。图标已定型，通常
+无需改动；如确需更换，按 `docs/16-favicon-logo.md` 的提示词生成新源图，
+用 ImageMagick 手工派生上述尺寸，再执行 `pnpm -C frontend build` 刷新构建产物。
+
 ## 已知限制
 
 - SSH 部署目标未接入 known_hosts，主机指纹暂不校验（代码中留有告警）；
 - HTTP-01 挑战仅有材料计算能力，无投放通道，申请步骤请使用 DNS-01；
 - 登录失败限流为进程内计数，多副本部署时需在反向代理层另行防护。
 
+## Docker 部署
+
+### 使用预构建镜像
+
+#### 可用镜像仓库
+
+> **版本：** `latest`, `dev`(GHCR only), <`TAG`>
+
+| Registry                                                                                   | Image                                                  |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| [**Docker Hub**](https://hub.docker.com/r/jetsung/acmecast/)                                | `jetsung/acmecast`                                    |
+| [**GitHub Container Registry**](https://ghcr.io/jetsung/acmecast) | `ghcr.io/jetsung/acmecast`                            |
+| **Tencent Cloud Container Registry（SG）**                                                       | `sgccr.ccs.tencentyun.com/jetsung/acmecast`             |
+| **Aliyun Container Registry（GZ）**                                                              | `registry.cn-guangzhou.aliyuncs.com/jetsung/acmecast` |
+| **Huawei Cloud SWR（SG）**                                                                       | `swr.ap-southeast-3.myhuaweicloud.com/jetsung/acmecast` |
+
+### 使用 compose 启动
+
+#### 默认：拉取预构建镜像
+
+```bash
+docker compose -f docker/compose.yaml up -d
+```
+
+#### 本地构建：使用 build 段
+
+如需本地构建镜像运行（compose 默认使用 `docker/CN.Dockerfile`；国际/上线
+构建把 build 段的 `dockerfile` 改为 `docker/Dockerfile`）：
+
+```bash
+docker compose -f docker/compose.yaml up -d --build
+```
+
+#### compose 文件
+
+完整定义见 [`docker/compose.yaml`](docker/compose.yaml)：三把密钥用 `${VAR:?}` 强校验，
+数据落在仓库根 `data/`。变量、构建变体与运维说明见
+[Docker 部署](docs/13-docker-deployment.md)。
+
 ## 许可
 
 Apache-2.0（见 [LICENSE](LICENSE)）
+
+## Mirrors
+
+[MyCode](https://git.jetsung.com/jetsung/acmecast) ● [AtomGit](https://atomgit.com/jetsung/acmecast) ● [GitHub](https://github.com/jetsung/acmecast)

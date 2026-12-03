@@ -1,0 +1,5 @@
+# worktrunk `wt step copy-ignored` 的复制清单：
+# 新 worktree 创建后，把这里列出的 gitignored 本地文件从主工作区带过去。
+# 只放「每个 worktree 都必须有、又不进 git」的文件；大目录（如 node_modules）
+# 不放这里——依赖用 `just frontend-install` 安装更干净。
+.env
