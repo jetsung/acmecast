@@ -144,7 +144,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: 安装 cargo-deny
-        run: cargo install cargo-deny --locked
+        # 固定版本：0.21.0 起引入 ignore-expiry 等 advisories 行为变化，浮动安装
+        # 会让 CI 行为随上游发版漂移；升级时显式改这里并核对 deny.toml 兼容性。
+        run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: 校验依赖树许可证
         run: cargo deny check
@@ -192,7 +194,18 @@ jobs:
       - name: 运行方言等价性套件（MySQL 直连）
         env:
           ACMECAST_TEST_MYSQL_URL: "mysql://root:acmecast@127.0.0.1:3306/acmecast"
-        run: cargo test -p acmecast-server --test dialect_equivalence -- mysql_
+        run: |
+          set -o pipefail
+          cargo test -p acmecast-server --test dialect_equivalence -- mysql_ 2>&1 | tee mysql-test.log
+
+      # 失败时把完整测试日志存为 artifact：Actions 页的原始日志下载需要登录，
+      # artifact 对公共仓库匿名可下，便于离线复盘 MySQL 直连的方言分叉。
+      - name: 上传 MySQL 测试日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-test-log
+          path: mysql-test.log
 
   integration-postgres:
     name: 集成测试（PostgreSQL）

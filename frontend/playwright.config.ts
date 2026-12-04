@@ -11,7 +11,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  reporter: "list",
+  // CI 下叠加 github reporter：每个失败用例会写成 check annotation（含失败
+  // 定位与 diff），在 commit 的 Checks 界面直接可见，不必点进原始日志翻找。
+  reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {
     // 用 localhost：Vite 默认只绑 localhost（本环境解析到 ::1），127.0.0.1 连不上。
     baseURL: "http://localhost:4173",

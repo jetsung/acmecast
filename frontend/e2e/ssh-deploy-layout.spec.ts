@@ -102,11 +102,16 @@ async function openSshVariant(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: "添加步骤" }).click();
 
   // 显式选任务类型（不依赖任务列表已就绪时的默认值）。
-  await page.getByLabel("任务类型").first().click();
+  // 新建页预置的 cert.apply 步骤其类型下拉是 disabled 的（类型锁定），
+  // first() 会打在禁用控件上等满 30s 超时；last() 取新添加步骤的下拉。
+  await page.getByLabel("任务类型").last().click();
   await page.locator('.ant-select-item-option[title="E2E SSH 部署"]').click();
 
   // 选出部署目标后 config 子表单才渲染 SSH 变体字段。
-  await page.getByLabel("target").click();
+  // 页面上有多个 target 下拉（默认的 cert.apply 步骤与新添加的步骤都渲染该
+  // 必填字段），必须限定最后一个（即刚添加的步骤），否则 strict mode 双匹配
+  // 会让 click 反复重试直到 30s 超时。
+  await page.getByLabel("target").last().click();
   await page.locator('.ant-select-item-option[title="SSH 远程主机"]').click();
 
   // 主机档案选定后跳板字段出现（未选档案时隐藏，由 x-visible-when 控制）。
@@ -173,7 +178,9 @@ test("跳板机选错可清空：退回未选", async ({ page }) => {
   await expect(bastionSelect).toContainText("jump-01（id=41）");
 
   // 清空：退回未选（回显消失）。清空按钮悬停才可见，先 hover 再点。
+  // antd 6 的清除按钮 aria-label 是随 locale 变化的中文文案（「清除」），
+  // 按结构稳定的 .ant-select-clear class 定位，不按按钮名匹配。
   await bastionSelect.hover();
-  await bastionSelect.getByRole("button", { name: "Clear" }).click();
+  await bastionSelect.locator(".ant-select-clear").click();
   await expect(bastionSelect).not.toContainText("jump-01（id=41）");
 });
