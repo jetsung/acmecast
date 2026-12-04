@@ -29,7 +29,7 @@
 //!
 //! 上述差异均由 SeaQuery 按 backend 自动翻译，因此迁移代码只有一份。
 //! 时间统一按 UTC 存储，读取端使用 `chrono::DateTime<Utc>` 解读。
-use sea_orm::sea_query::{Alias, ColumnDef, ForeignKey, ForeignKeyAction, Index, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ForeignKey, ForeignKeyAction, Index, Table};
 use sea_orm_migration::prelude::*;
 
 use crate::entity::{
@@ -101,6 +101,16 @@ const DEFAULT_CAPABILITIES: &str = r#"["dns","deploy"]"#;
 /// 明文列的默认出网代理模式：直连（与 `acmecast_core::ProxyMode` 缺省一致）。
 const DEFAULT_PROXY_MODE: &str = "direct";
 
+/// `TEXT` / `JSON` 列的默认值必须写成表达式形式 `DEFAULT ('...')`。
+///
+/// MySQL 拒绝给 BLOB/TEXT/GEOMETRY/JSON 列设字面量默认值（ERROR 1101），
+/// 只接受 8.0.13 起的表达式默认值；SeaQuery 对 `Expr::Custom` 这类非
+/// `Value` 默认值会自动补括号，三方言（SQLite / MySQL / PostgreSQL）均接受。
+fn text_default(value: &str) -> Expr {
+    // 值都是本文件内的编译期常量，仍按 SQL 字面量规则转义单引号。
+    Expr::cust(format!("'{}'", value.replace('\'', "''")))
+}
+
 fn create_pipeline_table() -> TableCreateStatement {
     Table::create()
         .table(pipeline::Entity)
@@ -129,7 +139,7 @@ fn create_pipeline_table() -> TableCreateStatement {
             ColumnDef::new(pipeline::Column::NotificationChannels)
                 .text()
                 .not_null()
-                .default("[]"),
+                .default(text_default("[]")),
         )
         .col(
             ColumnDef::new(pipeline::Column::CreatedAt)
@@ -369,7 +379,7 @@ fn create_credential_table() -> TableCreateStatement {
             ColumnDef::new(credential::Column::Capabilities)
                 .text()
                 .not_null()
-                .default(DEFAULT_CAPABILITIES),
+                .default(text_default(DEFAULT_CAPABILITIES)),
         )
         // 出网代理模式明文列（`direct`/`inherit`/`custom`）：列表直读；
         // 代理 URL 本体仍在 `encrypted_fields` 加密保存。保存路径总是写入。
@@ -377,7 +387,7 @@ fn create_credential_table() -> TableCreateStatement {
             ColumnDef::new(credential::Column::ProxyMode)
                 .text()
                 .not_null()
-                .default(DEFAULT_PROXY_MODE),
+                .default(text_default(DEFAULT_PROXY_MODE)),
         )
         .col(
             ColumnDef::new(credential::Column::CreatedAt)
@@ -638,7 +648,7 @@ fn create_global_schedule_table() -> TableCreateStatement {
             ColumnDef::new(global_schedule::Column::NotificationChannels)
                 .text()
                 .not_null()
-                .default("[]"),
+                .default(text_default("[]")),
         )
         .col(
             ColumnDef::new(global_schedule::Column::UpdatedAt)
@@ -872,6 +882,29 @@ mod tests {
         assert!(!sqlite.contains("default 1"), "SQLite: {sqlite}");
         assert!(pg.contains("default false"), "PostgreSQL: {pg}");
         assert!(!mysql.contains("default 1"), "MySQL: {mysql}");
+    }
+
+    /// MySQL 拒绝 TEXT/JSON 列的字面量默认值（ERROR 1101），默认值必须带括号
+    /// 写成表达式；这条断言锁住该形态，避免回归成 `DEFAULT '[]'`。
+    #[test]
+    fn text_column_defaults_are_expressions_on_every_dialect() {
+        for stmt in [
+            create_pipeline_table(),
+            create_credential_table(),
+            create_global_schedule_table(),
+        ] {
+            for rendered in [ddl_sqlite(&stmt), ddl_mysql(&stmt), ddl_postgres(&stmt)] {
+                assert!(
+                    !rendered.contains("DEFAULT '[]'")
+                        && !rendered.contains("DEFAULT 'direct'")
+                        && !rendered.contains("DEFAULT '[\"dns\",\"deploy\"]'"),
+                    "TEXT 列默认值必须是表达式形式: {rendered}"
+                );
+            }
+        }
+
+        let mysql = ddl_mysql(&create_pipeline_table());
+        assert!(mysql.contains("DEFAULT ('[]')"), "MySQL: {mysql}");
     }
 
     #[test]
