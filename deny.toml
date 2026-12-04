@@ -21,12 +21,11 @@ all-features = true
 [advisories]
 version = 2
 ignore = [
-    # sqlx-mysql 为 MySQL 的 caching_sha2_password 认证引入 rsa crate。
-    # RUSTSEC-2023-0071 描述的是 Marvin Attack——通过时间侧信道**恢复 RSA 私钥**，
-    # 攻击面位于解密侧。本项目的 MySQL 客户端路径只做口令加密，不做 RSA 解密，
-    # 因此不暴露在该攻击面下。
-    # 若将来引入服务端侧的 RSA 解密（例如自建 MySQL 代理），必须重新评估此项。
-    "RUSTSEC-2023-0071",
+    # chrono / chrono-tz 官方停止维护（unmaintained 是维护状态标记而非漏洞，
+    # 两者均无已知安全问题；时间栈迁移 jiff/time 涉及全部 crate，留待大版本规划）。
+    # 迁移完成后移除豁免。
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained；无已知漏洞，迁移 jiff 留待大版本" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained；IANA 时区数据随发布打包，风险极低" },
 ]
 
 [licenses]
