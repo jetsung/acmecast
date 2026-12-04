@@ -1,5 +1,10 @@
 name: CI
 
+# 本工作流与 sh 脚手架模板同源（~/sh/ci/rust/ci.yml 基础部分 +
+# ci-integration-dialect.yml 方言集成部分，APP=acmecast-server）；
+# 模板侧的通用化注释（job 按需删除指引等）见脚手架文件。
+# 已于 2026-12-04 在 GitHub Actions 验证九 job 全绿（run 47320056288）。
+
 on:
   push:
     branches: [main]
