@@ -176,7 +176,8 @@ vi.mock("@/api/client", () => ({
                             example: {},
                             schema: {
                               type: "object",
-                              required: ["fullchain_path", "key_path"],
+                              // 后端三路径已改可空（留空由保存层补全），schema
+                              // 不再声明 required——表单放行空值。
                               // 键序故意与逻辑顺序不一致：渲染顺序来自前端注入的
                               // x-field-order——key/fullchain/ca 三行两列，左路径右权限。
                               properties: {

@@ -29,8 +29,10 @@ pub struct LocalInput {
     /// 全；未重保存的目录写法部署时也兜底。相对文件名与「部署目录」拼接。
     /// 支持 `{domain}` 占位符：取 `cert.apply` 首个域名并**去除通配符**
     /// （`*.example.com` → `example.com`），保存时已可解析则固化、否则部署
-    /// 时按部署证书展开。
-    pub fullchain_path: PathBuf,
+    /// 时按部署证书展开。可空与 `ssh` 同构：保存层负责留空补全，执行层
+    /// 缺省时兜底补静态名（未配部署目录的相对名报错，不静默落工作目录）。
+    #[serde(default)]
+    pub fullchain_path: Option<PathBuf>,
     /// 中间链的写入路径。
     ///
     /// 整个留空（缺失/空串/纯空白）时保存流水线按当前证书主域补默认名
@@ -47,8 +49,10 @@ pub struct LocalInput {
     /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.key` 等
     /// （无主域时回落静态名 `key`），整个留空（缺失/空串/纯空白）时同样
     /// 自动补全；未重保存的目录写法部署时也兜底。支持 `{domain}` 占位符，
-    /// 语义同 `fullchain_path`。
-    pub key_path: PathBuf,
+    /// 语义同 `fullchain_path`。可空与 `ssh` 同构（保存层负责留空补全，
+    /// 执行层缺省时兜底补静态名）。
+    #[serde(default)]
+    pub key_path: Option<PathBuf>,
     /// 部署目录：三路径填**相对文件名**时与它拼接为绝对路径（衔接处恰好
     /// 一个 `/`）；留空时三路径直接写绝对路径。与 `ssh` 的 `deploy_dir`
     /// 行为完全对齐：保存时归一化为带尾 `/`；支持 `{domain}` 占位符
@@ -94,17 +98,51 @@ pub(crate) fn default_key_mode() -> String {
 }
 
 impl LocalInput {
+    /// 解析一个路径字段：缺失/空串报错（fullchain/key），否则与部署目录
+    /// 拼接。相对文件名但未配部署目录时报错——文件名必须有落点，不静默
+    /// 写到进程工作目录（与 `ssh` 的 `resolve_deploy_path` 对齐）。
+    fn resolve_required_path(
+        &self,
+        field: &'static str,
+        path: Option<&std::path::Path>,
+        default_name: &str,
+    ) -> Result<std::path::PathBuf> {
+        let Some(path) = path else {
+            return Err(Error::invalid_input(
+                field,
+                "未提供（本地路径由部署输入提供；整个留空时保存流水线会补默认名）",
+            ));
+        };
+        if path.as_os_str().is_empty() {
+            return Err(Error::invalid_input(
+                field,
+                "未提供（本地路径由部署输入提供；整个留空时保存流水线会补默认名）",
+            ));
+        }
+        let resolved = resolve_target_path(path, default_name);
+        if !resolved.is_absolute() && self.deploy_dir.as_deref().is_none_or(str::is_empty) {
+            return Err(Error::invalid_input(
+                field,
+                "为相对路径但 deploy_dir（部署目录）未提供：请填写部署目录，或改用绝对路径",
+            ));
+        }
+        Ok(self.with_deploy_dir(resolved))
+    }
+
     /// 要写入的文件：路径、内容、权限。
     ///
     /// 3 文件语义：fullchain（`chain_pem` 原样）、ca（拆链剩余，显式留空或
     /// 链仅单张时跳过）、key（`key_pem` 原样）。路径为目录时按默认文件名
     /// （`fullchain.cer`／`ca.cer`／`key`）写入该目录。
-    fn files(&self, materials: &CertMaterials) -> Vec<(FileSpec<'_>, String)> {
-        let fullchain_path =
-            self.with_deploy_dir(resolve_target_path(&self.fullchain_path, "fullchain.cer"));
+    fn files(&self, materials: &CertMaterials) -> Result<Vec<(FileSpec<'_>, String)>> {
+        let fullchain_path = self.resolve_required_path(
+            "fullchain_path",
+            self.fullchain_path.as_deref(),
+            "fullchain.cer",
+        )?;
         let ca_path = match self.ca_path.as_deref() {
             // 显式留空（空串）：跳过 ca 文件的写入。
-            Some(path) if path.as_os_str().is_empty() => None,
+            Some(path) if path.is_empty() => None,
             Some(path) => Some(self.with_deploy_dir(resolve_target_path(path, "ca.cer"))),
             // 未配置：按 fullchain 同目录派生 `<stem>.ca.cer`。
             None => Some(derive_ca_path(&fullchain_path)),
@@ -135,13 +173,13 @@ impl LocalInput {
         }
         files.push((
             FileSpec {
-                path: self.with_deploy_dir(resolve_target_path(&self.key_path, "key")),
+                path: self.resolve_required_path("key_path", self.key_path.as_deref(), "key")?,
                 mode: &self.key_mode,
                 field: "key_mode",
             },
             materials.key_pem.clone(),
         ));
-        files
+        Ok(files)
     }
 
     /// 三路径为相对文件名时与部署目录拼接（衔接处恰好一个 `/`）；
@@ -309,7 +347,7 @@ impl DeploymentTarget for LocalTarget {
             }
         }
         let input: LocalInput = parse_input(&normalized)?;
-        let files = input.files(materials);
+        let files = input.files(materials)?;
 
         let mut paths = Vec::with_capacity(files.len());
         if mode == DeployMode::Write {
@@ -621,8 +659,13 @@ mod tests {
         assert!(rendered.contains("key_path"), "{rendered}");
         // 旧字段名 `cert_path` 不再是 schema（也不再有 alias）的一部分。
         assert!(!rendered.contains("cert_path"), "{rendered}");
-        // 路径是必填，权限有默认值。
-        assert!(rendered.contains("required"), "{rendered}");
+        // 三路径全部可空（与 `ssh` 同构）：留空时保存层补默认名，schema
+        // 不再把路径标成 required——前端表单放行空值，保存时入库即为
+        // 补全后的真实路径。
+        assert!(
+            !rendered.contains("\"required\""),
+            "三路径可空，schema 不应再有 required: {rendered}"
+        );
     }
 
     // ---- ca 路径派生 ----
@@ -813,7 +856,7 @@ mod tests {
     fn relative_paths_are_joined_with_the_deploy_dir() {
         // 部署目录 + 相对文件名：拼接为绝对路径（对齐 SSH 的 deploy_dir 语义）。
         let input = local_input_with_deploy_dir("/data/certs/example.com/");
-        let files = input.files(&single_cert_materials());
+        let files = input.files(&single_cert_materials()).unwrap();
 
         let paths: Vec<_> = files
             .iter()
@@ -832,8 +875,8 @@ mod tests {
     #[test]
     fn absolute_paths_ignore_the_deploy_dir() {
         let mut input = local_input_with_deploy_dir("/data/certs/example.com/");
-        input.fullchain_path = std::path::PathBuf::from("/etc/ssl/fullchain.cer");
-        let files = input.files(&single_cert_materials());
+        input.fullchain_path = Some(std::path::PathBuf::from("/etc/ssl/fullchain.cer"));
+        let files = input.files(&single_cert_materials()).unwrap();
 
         assert!(
             files
@@ -863,7 +906,7 @@ mod tests {
         .unwrap();
         let materials = chained_materials();
 
-        let files = input.files(&materials);
+        let files = input.files(&materials).unwrap();
         let paths: Vec<String> = files
             .iter()
             .map(|(spec, _)| spec.path.display().to_string())
@@ -894,7 +937,7 @@ mod tests {
         }))
         .unwrap();
 
-        let files = input.files(&chained_materials());
+        let files = input.files(&chained_materials()).unwrap();
         assert_eq!(files.len(), 2, "显式留空时只写 fullchain 与 key");
     }
 
@@ -906,7 +949,7 @@ mod tests {
         }))
         .unwrap();
 
-        let files = input.files(&single_cert_materials());
+        let files = input.files(&single_cert_materials()).unwrap();
         assert_eq!(files.len(), 2, "链里没有中间证书时跳过 ca");
         let paths: Vec<String> = files
             .iter()
