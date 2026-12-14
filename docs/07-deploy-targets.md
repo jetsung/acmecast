@@ -24,11 +24,15 @@
   占位模板），补全结果写回流水线、表单
   回显即为真实生效路径；未重新保存的历史配置在部署期按同一规则兜底。补全
   不做文件系统探测，非 `/` 结尾的值原样保留。
-- **留空补全**：`local` 与 `ssh` 的 `fullchain_path` / `key_path` 整个留空
-  （缺失/空串/纯空白）时，保存流水线按本次证书主域的去通配裸域名补全默认
-  文件名（与目录写法同轨）；主域未知时写 `{domain}.*` 占位符，部署时展开。
-  `ca_path` 留空不补全：缺失时执行层按 fullchain 词干派生 `<stem>.ca.cer`，
-  显式空串 = 跳过中间链写入。S3/WebDAV 模板字段未填时执行期按主域派生默认键。
+- **留空补全**：`local` 与 `ssh` 的 `fullchain_path` / `ca_path` /
+  `key_path` 整个留空（缺失/空串/纯空白）时，保存流水线按本次证书主域的
+  去通配裸域名补全默认文件名（三路径与目录写法同轨）；主域未知时写
+  `{domain}.*` 占位符，部署时展开。`local` 的补全名落在 `fullchain_path`
+  同目录（如 fullchain 为 `/srv/ssl/cert.pem` 时 ca 补为
+  `/srv/ssl/<裸域>.ca.cer`），与未配置时的派生语义一致。S3/WebDAV 模板
+  字段未填时执行期按主域派生默认键。执行期兜底：配置里没有 `ca_path` 键
+  （绕过保存层的历史数据）时按 fullchain 词干派生 `<stem>.ca.cer`，显式
+  空串仍跳过中间链写入。
 - **腾讯云 `tencent-ssl` 仅需 2 材料**：云端 API 上传 `CertificatePublicKey`
   （= fullchain 链 PEM）与 `CertificatePrivateKey`（= 私钥），不产生也不要求
   `ca.cer` 文件——与文件类目标的 3 文件语义显式区分。
@@ -38,7 +42,7 @@
 | 字段 | 必需 | 默认 | 说明 |
 |---|---|---|---|
 | `fullchain_path` | 是* | — | 完整链 PEM 目标路径（*存量 `cert_path` 视为其别名，二者需给其一） |
-| `ca_path` | 否 | 按 `fullchain_path` 派生 | 中间链目标路径；未配置时同目录派生 `<stem>.ca.cer`，**显式留空**则跳过 `ca.cer` 产出 |
+| `ca_path` | 否 | 裸域默认名 / 派生 | 中间链目标路径；整个留空时保存层按裸域补默认名（与 fullchain/key 同轨）；未重保存且键缺失时部署期按 fullchain 同目录派生 `<stem>.ca.cer`，显式空串跳过 `ca.cer` 产出 |
 | `key_path` | 是 | — | 私钥 PEM 目标路径 |
 | `cert_mode` | 否 | `0644` | 完整链文件权限（八进制字符串） |
 | `ca_mode` | 否 | `0644` | 中间链文件权限 |

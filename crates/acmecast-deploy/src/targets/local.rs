@@ -33,10 +33,13 @@ pub struct LocalInput {
     pub fullchain_path: PathBuf,
     /// 中间链的写入路径。
     ///
-    /// 未配置时按 `fullchain_path` 同目录派生 `<stem>.ca.cer`（链仅含单张
-    /// 证书时没有可写内容，自动跳过）；显式留空（空串）时跳过；以 `/` 结尾
-    /// 视为目录，保存时按当前证书主域补为 `<prefix>.ca.cer` 等（无主域时
-    /// 回落静态名 `ca.cer`）。支持 `{domain}` 占位符，语义同 `fullchain_path`。
+    /// 整个留空（缺失/空串/纯空白）时保存流水线按当前证书主域补默认名
+    /// （与 `fullchain_path`/`key_path` 同轨，无主域时回落 `{domain}` 占位
+    /// 模板）；以 `/` 结尾视为目录，保存时补 `<裸域>.ca.cer`。执行期兜底
+    /// （绕过保存层的历史输入）：未配置时按 `fullchain_path` 同目录派生
+    /// `<stem>.ca.cer`（链仅含单张证书时没有可写内容，自动跳过）；显式
+    /// 留空（空串）时跳过写入。支持 `{domain}` 占位符，语义同
+    /// `fullchain_path`。
     #[serde(default)]
     pub ca_path: Option<PathBuf>,
     /// 私钥的写入路径。
@@ -194,9 +197,10 @@ fn derive_ca_path(fullchain_path: &Path) -> PathBuf {
 /// 未知时直接落静态名，不写 `{domain}` 占位符——字面占位符落盘到本地
 /// 文件系统没有意义。
 ///
-/// `ca_path` 不在此补全：`None`（缺失）时执行层按 fullchain 词干派生
-/// `<stem>.ca.cer`（见 [`derive_ca_path`]），显式空串 = 跳过中间链写入，
-/// 补名会破坏这两条既有语义。
+/// `ca_path` 不在此补全（与 SSH 执行层同构）：保存层已对留空路径补全
+/// 默认名，这里保留 `None`（缺失）按 fullchain 词干派生 `<stem>.ca.cer`
+/// （见 [`derive_ca_path`]）与显式空串 = 跳过中间链写入的兜底语义，
+/// 向后兼容绕过保存层的 API 直调。
 pub(crate) fn normalize_local_config(value: &mut Value, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
@@ -706,7 +710,8 @@ mod tests {
 
     /// 留空（缺失/null/空串/纯空白）的 fullchain/key 路径补默认文件名；
     /// 主域未知时落静态名（不写 `{domain}` 占位符——字面占位符落盘到本地
-    /// 文件系统没有意义）。ca_path 留空 = 跳过中间链写入，不补全。
+    /// 文件系统没有意义）。ca_path 留空 = 跳过中间链写入，不在此补全
+    /// （保存层 `acmecast-store` 负责留空补全，此处是执行期兜底）。
     #[test]
     fn blank_paths_get_default_names_and_blank_ca_stays_skipped() {
         let mut input = serde_json::json!({

@@ -1151,7 +1151,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 
 ### 部署目录补全文件名按裸域（含文件夹模式）
 
-文件类部署目标（`local/ssh/s3/webdav`，`tencent-ssl` 除外）的目录输入（`/` 结尾）与留空输入补全时，默认文件名按**去通配裸域**派生：`<裸域>.fullchain.cer`、`<裸域>.ca.cer`、`<裸域>.key`（`<裸域>` = 去通配主域，`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致；保存时同流水线 `cert.apply` 主域可解析则直接拼裸域，否则落 `{domain}` 占位模板、部署时按当次证书主域展开），确保用户 `fullchain/key/ca` 三字段填 `"data/certs/ssl/"` 这类目录或留空时均按当前证书主域补全为 3 文件。`local` 的 `ca_path` 留空保持既有语义（缺失→执行层按 fullchain 词干派生，显式空串→跳过写入）。主存储 `certs/ssl/` 落盘仍用 `domain_file_prefix` 的 `_wildcard.` 前缀，部署侧与其脱钩。
+文件类部署目标（`local/ssh/s3/webdav`，`tencent-ssl` 除外）的目录输入（`/` 结尾）与留空输入补全时，默认文件名按**去通配裸域**派生：`<裸域>.fullchain.cer`、`<裸域>.ca.cer`、`<裸域>.key`（`<裸域>` = 去通配主域，`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致；保存时同流水线 `cert.apply` 主域可解析则直接拼裸域，否则落 `{domain}` 占位模板、部署时按当次证书主域展开），确保用户 `fullchain/key/ca` 三字段填 `"data/certs/ssl/"` 这类目录或留空时均按当前证书主域补全为 3 文件。`local` 与 `ssh` 的三路径留空（缺失/空串/纯空白）同轨补全；执行期兜底：配置里无 `ca_path` 键（绕过保存层的历史数据）时按 fullchain 词干派生，显式空串仍跳过写入。主存储 `certs/ssl/` 落盘仍用 `domain_file_prefix` 的 `_wildcard.` 前缀，部署侧与其脱钩。
 
 ### 腾讯云 2 文件语义（对比声明）
 
@@ -1164,7 +1164,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 **`local` 目标为 BREAKING 替换而非并存**：`LocalInput` 的 `cert_path` 字段已移除，`fullchain_path` 直接替换之（`#[serde(alias = "cert_path")]` 兜底旧输入反序列化）；schema 中不再出现 `cert_path`。前端 `migrateLegacyDeployInput` 已把存量 `cert_path` 回显为 `fullchain_path`、`ca_path` 回显派生的 `ca.cer` 路径，保存后落新字段。由于 serde `alias` 把新旧键视为同一字段，存量步骤回显后保存会同时带上两个键，后端在解析前经 `without_legacy_alias` 去重（`fullchain_path` 非空时丢弃 `cert_path`，新键优先），避免 `duplicate field` 报错。
 
 | `local` | `fullchain_path` / `ca_path` | `cert_path` | `ca_path` ← fullchain 同目录 `*.ca.cer` |
-| `ssh` | `fullchain_path` / `ca_path` | `cert_path` | 无派生——`ca_path` 缺省/留空即跳过 ca 文件（不按 `fullchain_path` 派生）；`fullchain_path`/`ca_path`/`key_path` 整个留空时保存层按主域去通配裸域名补全默认文件名（`*.example.com` → `example.com.*`，与 `{domain}` 占位符语义一致） |
+| `ssh` | `fullchain_path` / `ca_path` | `cert_path` | 保存层三路径留空按主域去通配裸域名补全默认文件名（`*.example.com` → `example.com.*`，与 `{domain}` 占位符语义一致；`local` 三路径同轨）；执行层兜底：`ca_path` 缺省按 fullchain 词干派生、显式空串跳过 ca 文件 |
 | `s3` | `fullchain_filename` / `ca_filename` | `cert_filename` | `ca_filename` ← `<prefix>.ca.cer` |
 | `webdav` | `fullchain_path` / `ca_path` | `cert_path` | `ca_path` ← `<prefix>.ca.cer` |
 
@@ -1188,7 +1188,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 | `s3` | `prefix` 归一化为 `<prefix>/`；`fullchain_filename`/`cert_filename` → `<目录><裸域>.fullchain.cer`，`ca_filename` → `<目录><裸域>.ca.cer`，`key_filename` → `<目录><裸域>.key` | 同上直接拼裸域，如 `example.com` + `certs/` → `certs/example.com.fullchain.cer` | 回落 `{domain}` 占位模板 `"<目录>{domain}.fullchain.cer"` 等，部署时按当次证书主域展开 |
 | `webdav` | `base_path` 归一化为 `<base>/`；`fullchain_path`/`cert_path` → `<目录><裸域>.fullchain.cer`，`ca_path` → `<目录><裸域>.ca.cer`，`key_path` → `<目录><裸域>.key` | 同上 | 同 s3：回落 `{domain}` 占位模板，部署时展开 |
 
-文件夹模式三字段均支持：通配 `*.example.com` 时 `fullchain_path="/tmp/t1/"`、`key_path="/tmp/t1/"`、`ca_path="/tmp/t1/"` 分别补为 `/tmp/t1/example.com.fullchain.cer` / `.ca.cer` / `.key`；相对路径 `certs/ssl/` 同样以 `/` 结尾触发补全。留空（缺失/空串/纯空白/null）同规则补全（与目录写法同轨）：`local` 的 `fullchain_path`/`key_path`、`ssh` 的三路径、`s3` 的 `fullchain_filename`/`ca_filename`/`key_filename`、`webdav` 的三路径；`local` 的 `ca_path` 留空保持既有语义不补。
+文件夹模式三字段均支持：通配 `*.example.com` 时 `fullchain_path="/tmp/t1/"`、`key_path="/tmp/t1/"`、`ca_path="/tmp/t1/"` 分别补为 `/tmp/t1/example.com.fullchain.cer` / `.ca.cer` / `.key`；相对路径 `certs/ssl/` 同样以 `/` 结尾触发补全。留空（缺失/空串/纯空白/null）同规则补全（与目录写法同轨）：`local` 与 `ssh` 的三路径、`s3` 的 `fullchain_filename`/`ca_filename`/`key_filename`、`webdav` 的三路径（含 `local` 的 `ca_path`，与 ssh 完全同轨）。`local` 的留空补全名 MUST 落在 `fullchain_path` 同目录（fullchain 为文件写法时取其目录部分；目录写法/`deploy_dir` 场景相对名已有落点，不重复拼接），与执行层 `derive_ca_path` 的同目录派生语义一致。执行期兜底语义不变：配置里无 `ca_path` 键（绕过保存层的历史数据）时按 fullchain 词干派生 `<stem>.ca.cer`，显式空串仍跳过中间链写入。
 
 #### 校验与持久化时序
 
@@ -1196,7 +1196,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 
 #### 执行期兜底
 
-部署执行期若路径仍以 `/` 结尾（历史存量未重保存），MUST 按**去通配裸域**动态补全为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key`（与保存层补全同轨；`local`/`ssh` 留空路径在主域未知时落静态名 `fullchain.cer` / `key`，不写 `{domain}` 字面占位）。`S3`/`WebDAV` 的 `ca` 内容为空（单张链）时跳过对应 PUT，但 `DeployOutcome.paths` 仍列出 3 个预期键。
+部署执行期若路径仍以 `/` 结尾（历史存量未重保存），MUST 按**去通配裸域**动态补全为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key`（与保存层补全同轨；`local`/`ssh` 留空路径在主域未知时落静态名 `fullchain.cer` / `ca.cer` / `key`，不写 `{domain}` 字面占位）。`S3`/`WebDAV` 的 `ca` 内容为空（单张链）时跳过对应 PUT，但 `DeployOutcome.paths` 仍列出 3 个预期键。
 
 #### 前端说明
 
@@ -1211,7 +1211,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 **部署写入**：配置 `fullchain_path`/`ca_path`/`key_path` 均为文件路径并触发部署时，MUST 写入三个文件——`fullchain_path` 写入完整证书链（`chain_pem` 原样）、`ca_path` 写入中间链（`ca_pem_of(chain_pem)`）、`key_path` 写入私钥（`key_pem`），成功返回的路径集合即三者（ca 跳过时除外）。
 
 - **目录路径按默认文件名写入**：任一路径以 `/` 结尾或 `is_dir()` 为 true 时视为目录，拼接默认文件名写入该目录——fullchain → `fullchain.cer`、ca → `ca.cer`、key → `key`；为文件路径时原样写入（`LocalInput::files` 中 `resolve_target_path` 实现）。
-- **ca 跳过规则**：`ca_path` 显式留空（空串）时 MUST 跳过 `ca.cer` 文件写入，仅写入 fullchain 与 key 两个文件；`ca_pem_of(chain_pem)` 拆链为空（链仅含叶子证书）时同样跳过，不产生空文件（与显式留空一致）。`ca_path` 未配置（`None`）时按 `fullchain_path` 同目录派生 `<stem>.ca.cer`（`derive_ca_path`，如 `example.com.fullchain.cer` → `example.com.ca.cer`、`fullchain.cer` → `ca.cer`）。
+- **ca 跳过规则（执行期兜底）**：保存层已对留空路径补全默认名；执行层对绕过保存层的输入保留既有语义——`ca_path` 显式留空（空串）时 MUST 跳过 `ca.cer` 文件写入，仅写入 fullchain 与 key 两个文件；`ca_pem_of(chain_pem)` 拆链为空（链仅含叶子证书）时同样跳过，不产生空文件。`ca_path` 未配置（`None`）时按 `fullchain_path` 同目录派生 `<stem>.ca.cer`（`derive_ca_path`，如 `example.com.fullchain.cer` → `example.com.ca.cer`、`fullchain.cer` → `ca.cer`）。
 - **存量兼容**：仅含 `cert_path`/`key_path` 的旧步骤打开时，`fullchain_path` MUST 回显 `cert_path` 的值，`ca_path` 回显按 `fullchain_path` 派生的 `ca.cer` 路径（前端 `migrateLegacyDeployInput` + 后端 `#[serde(alias = "cert_path")]` 与 `without_legacy_alias` 去重，`fullchain_path` 非空时丢弃 `cert_path`）。
 - 文件清单由 `LocalInput::files` 返回 `Vec<(FileSpec, String)>`（ca 可选，数量可变），`deploy` 方法按可变清单分配容量与遍历；`example_input` 为三文件示例 `{"fullchain_path":"/etc/nginx/ssl/example.com.fullchain.cer","ca_path":"/etc/nginx/ssl/example.com.ca.cer","key_path":"/etc/nginx/ssl/example.com.key","reload_command":"nginx -s reload"}`，`input_schema` 由 `schemars::JsonSchema` 从 `LocalInput` 自动派生，不再含 `cert_path`。
 ### SSH 三文件路径、目录/留空语义、表单两行两列与 allowClear

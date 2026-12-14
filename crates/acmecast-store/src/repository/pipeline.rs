@@ -522,17 +522,24 @@ fn normalize_deploy_config(input: &mut serde_json::Value, bare_domain: Option<&s
                 fill_directory_field(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
             }
-            // 留空（缺失/空串/纯空白）的必写文件路径自动补全默认文件名，
-            // 与 SSH 同轨：主域可解析按去通配裸域名固化，不可解析写
+            // 留空（缺失/空串/纯空白）的路径字段自动补全默认文件名，与
+            // SSH 完全同轨：主域可解析按去通配裸域名固化，不可解析写
             // `{domain}` 占位符，部署执行期按当次证书主域展开。ca_path
-            // 不补：`None`（缺失）时执行层按 fullchain 词干派生 `<stem>.ca.cer`，
-            // 显式空串 = 跳过中间链写入，补名会破坏这两条既有语义。
+            // 同样纳入：缺失（`None`）与显式空白均补默认名，保存后回显
+            // 即为真实写入路径。
             for (field, default_name) in [
                 ("fullchain_path", bare_file("fullchain.cer")),
+                ("ca_path", bare_file("ca.cer")),
                 ("key_path", bare_file("key")),
             ] {
                 fill_blank_remote_path(config, field, &default_name);
             }
+            // fullchain 是文件写法（非 `/` 结尾）时，留空补全落的是裸域
+            // 相对文件名；把它对齐到 fullchain 同目录（`/srv/ssl/cert.pem`
+            // → `/srv/ssl/example.com.ca.cer`），与执行层 `derive_ca_path`
+            // 的同目录派生语义一致，也避免无 `deploy_dir` 时相对名静默
+            // 落到进程工作目录。目录写法与 deploy_dir 场景不受影响。
+            align_blank_paths_to_fullchain_dir(config);
         }
         "ssh" => {
             // 部署目录单独归一化为带尾 `/` 的目录形态；路径字段随后既支持
@@ -656,6 +663,47 @@ fn fill_blank_remote_path(
         field.to_owned(),
         serde_json::Value::String(default_name.to_owned()),
     );
+}
+
+/// 把 `local` 留空补全出的相对文件名对齐到 fullchain 同目录。
+///
+/// fullchain 以 `/` 结尾（目录写法）或配置了 `deploy_dir` 时不适用——
+/// 两种情况下相对名已有落点（补全时拼进了目录 / 执行期与部署目录拼接）。
+/// 仅当 fullchain 是文件路径（含目录部分）且补全值是相对文件名时，把
+/// `ca_path` / `key_path` 的补全值改写为 fullchain 同目录的文件名。
+fn align_blank_paths_to_fullchain_dir(config: &mut serde_json::Map<String, serde_json::Value>) {
+    let fullchain = config
+        .get("fullchain_path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if fullchain.ends_with('/') || fullchain.is_empty() {
+        return;
+    }
+    // 目录部分：取最后一个 `/` 之前；无 `/`（纯文件名）则无可对齐目录。
+    let Some((dir, _)) = fullchain.rsplit_once('/') else {
+        return;
+    };
+    if dir.is_empty() {
+        return;
+    }
+    let mut aligned: Vec<(String, String)> = Vec::new();
+    for field in ["ca_path", "key_path"] {
+        let Some(serde_json::Value::String(value)) = config.get(field) else {
+            continue;
+        };
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.contains('/') {
+            // 空值不该出现在这里（前面已补全）；含 `/` 是用户路径，
+            // 都不属于「留空补全出的相对名」。`{domain}` 占位模板同属
+            // 留空补全产物，一并对齐目录。
+            continue;
+        }
+        aligned.push((field.to_owned(), format!("{dir}/{trimmed}")));
+    }
+    for (field, path) in aligned {
+        config.insert(field, serde_json::Value::String(path));
+    }
 }
 
 /// 对象键/基路径前缀：去空白与首尾 `/`，非空时补一个 `/`。
@@ -1172,9 +1220,8 @@ mod tests {
 
     #[test]
     fn blank_local_paths_get_bare_domain_defaults() {
-        // 主域已知：local 的 fullchain/key 留空（空串/纯空白/null）补全为
-        // 去通配裸域名的真实文件名，与 ssh 同轨。ca_path 不补：缺失时执行
-        // 层按 fullchain 词干派生 `<stem>.ca.cer`，显式空白 = 跳过中间链。
+        // 主域已知：local 的 fullchain/ca/key 留空（空串/纯空白/null）补全
+        // 为去通配裸域名的真实文件名，与 ssh 同轨。
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "local",
@@ -1186,8 +1233,47 @@ mod tests {
         ));
         let config = &steps.last().expect("部署步骤应存在").input["config"];
         assert_eq!(config["fullchain_path"], "example.com.fullchain.cer");
-        assert_eq!(config["ca_path"], "   ", "ca 留空保持跳过语义");
+        assert_eq!(config["ca_path"], "example.com.ca.cer");
         assert_eq!(config["key_path"], "example.com.key");
+    }
+
+    #[test]
+    fn blank_local_paths_align_to_fullchain_directory() {
+        // fullchain 是文件写法时，留空的 ca/key 补全对齐到同目录：与执行层
+        // derive_ca_path 的同目录派生语义一致，避免无 deploy_dir 时相对名
+        // 落到进程工作目录。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["example.com"]),
+            "local",
+            json!({
+                "fullchain_path": "/srv/ssl/cert.pem",
+                "key_path": "/srv/ssl/key.pem"
+            }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_path"], "/srv/ssl/cert.pem");
+        assert_eq!(config["ca_path"], "/srv/ssl/example.com.ca.cer");
+        assert_eq!(config["key_path"], "/srv/ssl/key.pem");
+
+        // key 也留空时跟随 fullchain 同目录。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["example.com"]),
+            "local",
+            json!({ "fullchain_path": "/srv/ssl/cert.pem" }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["ca_path"], "/srv/ssl/example.com.ca.cer");
+        assert_eq!(config["key_path"], "/srv/ssl/example.com.key");
+
+        // 主域未知：占位模板同样落在 fullchain 同目录。
+        let steps = normalized_steps(deploy_steps(
+            None,
+            "local",
+            json!({ "fullchain_path": "/srv/ssl/cert.pem" }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["ca_path"], "/srv/ssl/{domain}.ca.cer");
+        assert_eq!(config["key_path"], "/srv/ssl/{domain}.key");
     }
 
     #[test]
@@ -1200,8 +1286,8 @@ mod tests {
         ));
         let config = &step.input["config"];
         assert_eq!(config["fullchain_path"], "{domain}.fullchain.cer");
+        assert_eq!(config["ca_path"], "{domain}.ca.cer");
         assert_eq!(config["key_path"], "{domain}.key");
-        assert!(!config.as_object().unwrap().contains_key("ca_path"));
     }
 
     #[test]
@@ -1210,14 +1296,14 @@ mod tests {
             "local",
             json!({
                 "fullchain_path": "/data/certs/fullchain.pem",
-                "ca_path": "   ",
+                "ca_path": "/data/certs/ca.pem",
                 "key_path": "/data/certs/key.pem"
             }),
         ));
         let config = &step.input["config"];
 
         assert_eq!(config["fullchain_path"], "/data/certs/fullchain.pem");
-        assert_eq!(config["ca_path"], "   ", "空白值不补全");
+        assert_eq!(config["ca_path"], "/data/certs/ca.pem");
         assert_eq!(config["key_path"], "/data/certs/key.pem");
     }
 

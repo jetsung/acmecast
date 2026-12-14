@@ -774,13 +774,15 @@ async fn non_directory_and_other_step_inputs_survive_untouched() {
         serde_json::json!({ "domains": ["example.com"] }),
         "非 cert.deploy 步骤不应被改写"
     );
+    // 非目录路径原样；纯空白的 ca_path 按留空补全落裸域默认名，并对齐到
+    // fullchain 同目录（三路径与 ssh 同轨）。
     assert_eq!(
         found.steps[1].input["config"],
         serde_json::json!({
             "fullchain_path": "/data/certs/fullchain.pem",
-            "ca_path": "  ",
+            "ca_path": "/data/certs/example.com.ca.cer",
             "key_path": "/data/certs/key.pem"
         }),
-        "非目录与空白值保持原样"
+        "非目录与空白值按新语义处理"
     );
 }
