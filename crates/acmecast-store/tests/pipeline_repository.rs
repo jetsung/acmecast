@@ -725,15 +725,20 @@ async fn deploy_directory_paths_are_filled_before_persisting() {
         found.steps[2].input["config"]["prefix"], "acme/",
         "prefix 应归一化"
     );
-    // 主域未知时 s3/webdav 的目录写法不再回落 `{domain}` 占位模板，
-    // 原样保留入库（部署执行期按部署证书主域展开）。
+    // 主域未知时 s3/webdav 的目录写法与留空输入均落 `{domain}` 占位模板
+    // 入库（部署执行期按部署证书主域展开），与 local/ssh 同轨。
     assert_eq!(
-        found.steps[2].input["config"]["key_filename"], "my-keys/",
-        "主域未知时 s3 目录写法原样保留"
+        found.steps[2].input["config"]["key_filename"], "my-keys/{domain}.key",
+        "主域未知时 s3 目录写法落占位模板"
     );
+    // 存量 `cert_path` 别名在保存时并入 `fullchain_path`（新字段优先）。
     assert_eq!(
-        found.steps[3].input["config"]["cert_path"], "certs/",
-        "主域未知时 webdav 目录写法原样保留"
+        found.steps[3].input["config"]["fullchain_path"], "certs/{domain}.fullchain.cer",
+        "主域未知时 webdav 目录写法落占位模板"
+    );
+    assert!(
+        found.steps[3].input["config"].get("cert_path").is_none(),
+        "旧别名键不应残留入库"
     );
 }
 

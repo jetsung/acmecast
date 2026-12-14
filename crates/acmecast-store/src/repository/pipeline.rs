@@ -336,9 +336,9 @@ impl<'db> PipelineRepository<'db> {
 /// （主域 `*.example.com` → `example.com.fullchain.cer`，与 `{domain}`
 /// 占位符同语义；注意 `certs/ssl/` 证书库落盘仍用 `_wildcard.` 前缀，
 /// 两者有意脱钩）。主域优先取同流水线 `cert.apply` 步骤的 `domains[0]`。
-/// 主域可解析时补真实文件名入库并固化占位符，否则 `local/ssh` 回落
-/// `{domain}` 占位符，`s3/webdav` 目录写法原样保留（部署期按材料展开）。
-/// 非 `cert.deploy` 步骤与其它目标原样保留。
+/// 主域可解析时补真实文件名入库并固化占位符，否则回落 `{domain}` 占位
+/// 模板（部署期按当次材料主域展开）。非 `cert.deploy` 步骤与其它目标原样
+/// 保留。
 fn normalize_deploy_inputs(steps: &mut [PipelineStepInput]) {
     let primary = steps
         .iter()
@@ -500,18 +500,14 @@ fn normalize_deploy_config(input: &mut serde_json::Value, bare_domain: Option<&s
             |bare| format!("{bare}.{suffix}"),
         )
     };
-    // s3/webdav 主域未知时目录写法原样保留（不落 `{domain}` 系统占位）。
     let fullchain_name = fallback_static.then(|| bare_file("fullchain.cer"));
     let ca_name = fallback_static.then(|| bare_file("ca.cer"));
     let key_name = fallback_static.then(|| bare_file("key"));
-    let (s3_fullchain_name, s3_ca_name, s3_key_name) = match bare_domain {
-        Some(bare) => (
-            Some(format!("{bare}.fullchain.cer")),
-            Some(format!("{bare}.ca.cer")),
-            Some(format!("{bare}.key")),
-        ),
-        None => (None, None, None),
-    };
+    // s3/webdav 的目录补全与留空补全同轨：主域可解析按裸域固化；不可解析
+    // 落 `{domain}` 占位模板（部署执行期按当次证书主域展开）。
+    let s3_fullchain_name = bare_file("fullchain.cer");
+    let s3_ca_name = bare_file("ca.cer");
+    let s3_key_name = bare_file("key");
 
     match target.as_str() {
         "local" => {
@@ -565,30 +561,59 @@ fn normalize_deploy_config(input: &mut serde_json::Value, bare_domain: Option<&s
             }
         }
         "s3" => {
+            // 存量 `cert_filename` 是 `fullchain_filename` 的别名：归一化前
+            // 先并入新字段（新字段优先），避免旧输入绕过目录/留空补全。
+            migrate_legacy_alias(config, "fullchain_filename", "cert_filename");
             normalize_joined_prefix(config, "prefix");
             replace_domain_placeholder(config, "prefix", bare_domain);
             for (field, default_name) in [
-                ("fullchain_filename", s3_fullchain_name.as_deref()),
-                ("ca_filename", s3_ca_name.as_deref()),
-                ("key_filename", s3_key_name.as_deref()),
+                ("fullchain_filename", s3_fullchain_name.as_str()),
+                ("ca_filename", s3_ca_name.as_str()),
+                ("key_filename", s3_key_name.as_str()),
             ] {
-                fill_directory_field(config, field, default_name);
+                fill_directory_field(config, field, Some(default_name));
+                fill_blank_remote_path(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
             }
         }
         "webdav" => {
+            // 存量 `cert_path` 是 `fullchain_path` 的别名：归一化前先并入
+            // 新字段（新字段优先），避免旧输入绕过目录/留空补全。
+            migrate_legacy_alias(config, "fullchain_path", "cert_path");
             normalize_joined_prefix(config, "base_path");
             replace_domain_placeholder(config, "base_path", bare_domain);
             for (field, default_name) in [
-                ("fullchain_path", s3_fullchain_name.as_deref()),
-                ("ca_path", s3_ca_name.as_deref()),
-                ("key_path", s3_key_name.as_deref()),
+                ("fullchain_path", s3_fullchain_name.as_str()),
+                ("ca_path", s3_ca_name.as_str()),
+                ("key_path", s3_key_name.as_str()),
             ] {
-                fill_directory_field(config, field, default_name);
+                fill_directory_field(config, field, Some(default_name));
+                fill_blank_remote_path(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
             }
         }
         _ => {}
+    }
+}
+
+/// 旧字段名并入新字段：新字段有非空值时丢弃旧键（新字段优先），否则把
+/// 旧键值搬到新字段并删除旧键。避免 `duplicate field` 与旧别名绕过补全。
+fn migrate_legacy_alias(
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    new_field: &str,
+    old_field: &str,
+) {
+    let old_value = config.get(old_field).cloned();
+    let new_filled = config
+        .get(new_field)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .is_some_and(|value| !value.is_empty());
+    if new_filled {
+        config.remove(old_field);
+    } else if let Some(value) = old_value {
+        config.insert(new_field.to_owned(), value);
+        config.remove(old_field);
     }
 }
 
@@ -906,21 +931,63 @@ mod tests {
     }
 
     #[test]
-    fn unknown_primary_domain_keeps_s3_webdav_directories_as_is() {
-        // 主域未知：s3/webdav 目录写法原样保留（不落系统 `{domain}` 占位），
-        // 部署执行期按部署证书主域展开。
+    fn unknown_primary_domain_falls_back_to_placeholder_for_s3_webdav() {
+        // 主域未知：s3/webdav 目录写法与留空补全均落 `{domain}` 占位模板，
+        // 部署执行期按当次证书主域展开（与 local/ssh 同轨）。
         let steps = normalized_steps(deploy_steps(
             None,
             "s3",
             json!({
                 "credential_id": 1,
                 "fullchain_filename": "certs/",
-                "key_filename": "my-keys/"
+                "key_filename": ""
             }),
         ));
         let config = &steps.last().expect("部署步骤应存在").input["config"];
-        assert_eq!(config["fullchain_filename"], "certs/");
-        assert_eq!(config["key_filename"], "my-keys/");
+        assert_eq!(config["fullchain_filename"], "certs/{domain}.fullchain.cer");
+        assert_eq!(config["key_filename"], "{domain}.key");
+
+        let steps = normalized_steps(deploy_steps(
+            None,
+            "webdav",
+            json!({
+                "credential_id": 1,
+                "ca_path": "certs/"
+            }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["ca_path"], "certs/{domain}.ca.cer");
+        assert_eq!(config["fullchain_path"], "{domain}.fullchain.cer");
+    }
+
+    #[test]
+    fn blank_s3_webdav_templates_get_bare_domain_defaults() {
+        // 留空补全：s3/webdav 模板字段整个留空时，保存层按主域裸域补默认
+        // 文件名，与 SSH 留空补全同形（回显即真实生效值）。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["*.example.com"]),
+            "s3",
+            json!({
+                "credential_id": 1,
+                "fullchain_filename": null,
+                "ca_filename": " ",
+                "key_filename": ""
+            }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_filename"], "example.com.fullchain.cer");
+        assert_eq!(config["ca_filename"], "example.com.ca.cer");
+        assert_eq!(config["key_filename"], "example.com.key");
+
+        let steps = normalized_steps(deploy_steps(
+            Some(&["example.com"]),
+            "webdav",
+            json!({ "credential_id": 1 }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(config["ca_path"], "example.com.ca.cer");
+        assert_eq!(config["key_path"], "example.com.key");
     }
 
     #[test]

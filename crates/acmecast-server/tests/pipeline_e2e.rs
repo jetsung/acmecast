@@ -2036,11 +2036,11 @@ async fn deploy_directory_paths_round_trip_as_full_paths() {
 
     assert_eq!(
         created["data"]["steps"][1]["input"]["config"]["key_filename"],
-        "keys/"
+        "keys/{domain}.key"
     );
     assert_eq!(
         created["data"]["steps"][2]["input"]["config"]["ca_path"],
-        "certs/"
+        "certs/{domain}.ca.cer"
     );
 }
 
