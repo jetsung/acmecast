@@ -306,18 +306,20 @@ vi.mock("@/api/client", () => ({
               definitions: {
                 ChallengeKind: {
                   description: "挑战类型。",
+                  // schemars 1.x 真实形态：带文档注释的单元枚举每个变体是
+                  // {type:"string", const:"…"}，不再是旧形态的单值 enum。
                   oneOf: [
-                    { type: "string", enum: ["dns-01"] },
-                    { type: "string", enum: ["http-01"] },
+                    { type: "string", const: "dns-01" },
+                    { type: "string", const: "http-01" },
                   ],
                 },
                 CertKeyAlgorithm: {
                   description: "申请密钥与证书的算法类型。",
                   oneOf: [
-                    { type: "string", enum: ["ecdsa_p256"] },
-                    { type: "string", enum: ["ecdsa_p384"] },
-                    { type: "string", enum: ["ed25519"] },
-                    { type: "string", enum: ["rsa2048"] },
+                    { type: "string", const: "ecdsa_p256" },
+                    { type: "string", const: "ecdsa_p384" },
+                    { type: "string", const: "ed25519" },
+                    { type: "string", const: "rsa2048" },
                   ],
                 },
               },
@@ -721,6 +723,12 @@ describe("PipelineEditorPage", () => {
     expect(screen.getByLabelText("fullchain_path")).toBeTruthy();
     expect(screen.getByLabelText("ca_path")).toBeTruthy();
     expect(screen.getByLabelText("key_path")).toBeTruthy();
+    // 三个远端路径字段带「留空自动补全」占位文案（与后端保存层补全形态一致）。
+    expect(
+      screen.getByPlaceholderText("留空时按 {domain}.fullchain.cer 自动补全"),
+    ).toBeTruthy();
+    expect(screen.getByPlaceholderText("留空时按 {domain}.ca.cer 自动补全")).toBeTruthy();
+    expect(screen.getByPlaceholderText("留空时按 {domain}.key 自动补全")).toBeTruthy();
     // 重载命令按 x-multiline 渲染为多行文本框。
     const reload = screen.getByLabelText("reload_command");
     expect(reload.tagName).toBe("TEXTAREA");

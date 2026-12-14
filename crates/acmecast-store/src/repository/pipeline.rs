@@ -529,6 +529,22 @@ fn normalize_deploy_config(
                 fill_directory_field(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
             }
+            // 留空（缺失/空串/纯空白）的远端路径自动补全默认文件名：主域
+            // 可解析按前缀固化真实文件名；不可解析写 `{domain}` 占位符，
+            // 部署执行期按当次证书主域展开（与既有目录补全的占位语义同源）。
+            let ssh_default = |suffix: &str| {
+                prefix.map_or_else(
+                    || format!("{{domain}}.{suffix}"),
+                    |prefix| format!("{prefix}.{suffix}"),
+                )
+            };
+            for (field, default_name) in [
+                ("fullchain_path", ssh_default("fullchain.cer")),
+                ("ca_path", ssh_default("ca.cer")),
+                ("key_path", ssh_default("key")),
+            ] {
+                fill_blank_remote_path(config, field, &default_name);
+            }
         }
         "s3" => {
             normalize_joined_prefix(config, "prefix");
@@ -576,6 +592,27 @@ fn fill_directory_field(
     }
     let filled = format!("{trimmed}{default_name}");
     *value = filled;
+}
+
+/// SSH 远端路径留空补全：字段缺失、null、空串或纯空白时写入默认文件名。
+///
+/// 与 [`fill_directory_field`] 的目录判据（`/` 结尾才补全）互补：这里只
+/// 兜底「整个留空」的字段，用户不必逐个手填默认文件名。显式 null 与缺失
+/// 同样视为留空（前端对未填字段会提交 null）。非字符串的非空值原样保留。
+fn fill_blank_remote_path(
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    default_name: &str,
+) {
+    match config.get(field) {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(value)) if value.trim().is_empty() => {}
+        Some(_) => return,
+    }
+    config.insert(
+        field.to_owned(),
+        serde_json::Value::String(default_name.to_owned()),
+    );
 }
 
 /// 对象键/基路径前缀：去空白与首尾 `/`，非空时补一个 `/`。
@@ -714,7 +751,62 @@ mod tests {
 
         assert_eq!(config["fullchain_path"], "/srv/ssl/fullchain.cer");
         assert_eq!(config["key_path"], "/srv/ssl/key");
-        assert!(config.get("ca_path").is_none(), "缺省字段不应被凭空创建");
+        // 目录写法照常补全；留空的 ca_path 自本次变更加入留空补全：主域
+        // 未知（本用例无 cert.apply）时写 {domain} 占位符，执行层按当次
+        // 证书主域展开。
+        assert_eq!(config["ca_path"], "{domain}.ca.cer");
+    }
+
+    #[test]
+    fn ssh_blank_paths_are_filled_with_prefixed_names() {
+        // 主域已知：留空（空串/纯空白/null）补全为带前缀的真实文件名，
+        // 与 certs/ssl/ 落盘命名同源；三字段分别独立补全。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["example.com"]),
+            "ssh",
+            json!({
+                "credential_id": 1,
+                "fullchain_path": "",
+                "ca_path": "   ",
+                "key_path": null
+            }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(config["ca_path"], "example.com.ca.cer");
+        assert_eq!(config["key_path"], "example.com.key");
+    }
+
+    #[test]
+    fn ssh_wildcard_primary_domain_gets_wildcard_prefix() {
+        // 通配主域：*.example.com → _wildcard.example.com 前缀（与目录
+        // 补全、证书库落盘命名同源）。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["*.example.com"]),
+            "ssh",
+            json!({ "credential_id": 1, "key_path": "" }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["key_path"], "_wildcard.example.com.key");
+    }
+
+    #[test]
+    fn ssh_blank_paths_fall_back_to_domain_placeholder() {
+        // 主域未知（无 cert.apply 步骤）：写入 {domain} 占位符，部署
+        // 执行期按当次证书主域展开。
+        let step = normalized(deploy_step(
+            "ssh",
+            json!({
+                "credential_id": 1,
+                "fullchain_path": "",
+                "ca_path": "",
+                "key_path": ""
+            }),
+        ));
+        let config = &step.input["config"];
+        assert_eq!(config["fullchain_path"], "{domain}.fullchain.cer");
+        assert_eq!(config["ca_path"], "{domain}.ca.cer");
+        assert_eq!(config["key_path"], "{domain}.key");
     }
 
     #[test]

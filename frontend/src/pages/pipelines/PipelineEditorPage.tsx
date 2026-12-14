@@ -723,6 +723,16 @@ const SSH_LABELS: Record<string, string> = {
 };
 
 /**
+ * SSH 变体远端路径字段的留空补全提示：与后端保存层 `normalize_deploy_config`
+ * 的补全形态一致——留空时按当次证书主域展开 `{domain}.*` 默认文件名。
+ */
+const SSH_PATH_PLACEHOLDERS: Record<string, string> = {
+  fullchain_path: "留空时按 {domain}.fullchain.cer 自动补全",
+  ca_path: "留空时按 {domain}.ca.cer 自动补全",
+  key_path: "留空时按 {domain}.key 自动补全",
+};
+
+/**
  * 收紧 SSH 变体 schema：只保留 `SSH_FIELDS` 声明的字段，并注入展示标签与
  * 行尾标记——「SSH 主机档案」「跳板机」各独占一行（右侧空列占位），
  * key/fullchain 与 ca/reload_command 两两成对同行。跳板字段仅在目标主机档案
@@ -738,6 +748,9 @@ function tightenSshSchema(schema: Record<string, unknown>): Record<string, unkno
     if (!node) continue;
     const decorated: Record<string, unknown> = { ...node };
     if (SSH_LABELS[field]) decorated["x-label"] = SSH_LABELS[field];
+    if (SSH_PATH_PLACEHOLDERS[field]) {
+      decorated["x-placeholder"] = SSH_PATH_PLACEHOLDERS[field];
+    }
     // 主引用与跳板独占一行，右侧空列占位，不让路径字段补位上来。
     if (field === "credential_id" || field === "bastion_credential_id") {
       decorated["x-end-row"] = true;

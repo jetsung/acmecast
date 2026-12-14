@@ -549,6 +549,59 @@ describe("SchemaForm", () => {
     });
   });
 
+  it("enum：oneOf + 单值 const（schemars 1.x 形态）渲染成下拉，按 x-enum-labels 显示并提交原始值", async () => {
+    const onFinish = vi.fn();
+    render(
+      <Harness
+        onFinish={onFinish}
+        schema={{
+          type: "object",
+          definitions: {
+            CertKeyAlgorithm: {
+              oneOf: [
+                { type: "string", const: "ecdsa_p256" },
+                { type: "string", const: "ecdsa_p384" },
+                { type: "string", const: "ed25519" },
+                { type: "string", const: "rsa2048" },
+              ],
+            },
+          },
+          properties: {
+            key_algorithm: {
+              allOf: [{ $ref: "#/definitions/CertKeyAlgorithm" }],
+              description: "申请密钥与证书的算法；缺省 ECDSA P-256。",
+              default: "ecdsa_p256",
+              "x-enum-labels": {
+                ecdsa_p256: "ECDSA P-256",
+                ecdsa_p384: "ECDSA P-384",
+                ed25519: "Ed25519",
+                rsa2048: "RSA 2048",
+              },
+            },
+          },
+        }}
+      />,
+    );
+
+    // 关键：const 形态也要渲染成下拉（combobox），而不是退化为 JSON 文本框。
+    // 缺省值让选择器框自带 title，下拉里的可见项按 .ant-select-item-option 取。
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    for (const label of ["ECDSA P-256", "ECDSA P-384", "Ed25519", "RSA 2048"]) {
+      const matches = await screen.findAllByTitle(label);
+      expect(matches.length, `应显示展示名 ${label}`).toBeGreaterThan(0);
+    }
+    expect(screen.queryByTitle("ecdsa_p384")).toBeNull();
+
+    const option = (await screen.findAllByTitle("ECDSA P-384")).find((element) =>
+      element.className.includes("ant-select-item-option"),
+    );
+    expect(option).toBeTruthy();
+    fireEvent.click(option!);
+    expect(await submitAndGet(onFinish)).toEqual({
+      fields: { key_algorithm: "ecdsa_p384" },
+    });
+  });
+
   it("x-options：按调用方给的选项渲染下拉，提交原始（数字）值", async () => {
     const onFinish = vi.fn();
     render(

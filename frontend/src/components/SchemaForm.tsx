@@ -165,6 +165,8 @@ interface JsonSchemaNode {
   allOf?: JsonSchemaNode[];
   /** schemars 对 Rust 枚举生成的分支；字符串枚举会被扁平化成 `enum`。 */
   oneOf?: JsonSchemaNode[];
+  /** schemars 1.x 对单元枚举变体生成的单值分支：`{type:"string", const:"…"}`。 */
+  const?: unknown;
   /** schemars 对 `Option<T>` 生成的分支：`[T, { type: "null" }]`。 */
   anyOf?: JsonSchemaNode[];
   /** SchemaForm 合成的内部标记（非后端数据）：`Option<T>` 解包后的字段可空，required 不下推。 */
@@ -208,6 +210,12 @@ interface Extension {
   "x-enum-labels"?: Record<string, string>;
   /** CA 按值对应的帮助链接（acme.account 的 ca 字段）：`{value,url,label}`。 */
   "x-help-links"?: Array<{ value: string; url: string; label: string }>;
+  /**
+   * 输入占位文案（调用方/后端注入）：string 字段的单行/多行输入框
+   * placeholder。用于提示「留空时的自动补全形态」这类填写约定
+   * （如 cert.deploy SSH 变体的远端路径字段）。
+   */
+  "x-placeholder"?: string;
   /**
    * cert.deploy 的 `config`：结构随同级的 `target` 字段变化，后端把各部署
    * 目标的展示名、输入示例与 schema 按目标标识挂在这里。选中目标后按
@@ -301,7 +309,10 @@ export const FieldExtraContext = createContext<FieldExtraRenderer | undefined>(u
 /**
  * 把 schemars 为字符串枚举生成的
  * `oneOf: [{enum:["dns-01"],type:"string"}, …]` 扁平化成 `enum: ["dns-01", …]`，
- * 前端才能渲染成下拉而不是自由文本。分支不是单值枚举时原样返回。
+ * 前端才能渲染成下拉而不是自由文本。schemars 1.x 对带文档注释的单元枚举
+ * 改产 `oneOf: [{type:"string", const:"dns-01"}, …]`，同样接受。仅当全部
+ * 分支均为单值 string（长度 1 的 `enum` 或单值 `const`）时才扁平化，否则
+ * 原样返回——对象分支（internally tagged 枚举）交给 mergeUnionObjects。
  */
 function flattenEnum(node: JsonSchemaNode): JsonSchemaNode {
   const oneOf = node.oneOf;
@@ -309,8 +320,16 @@ function flattenEnum(node: JsonSchemaNode): JsonSchemaNode {
 
   const values: unknown[] = [];
   for (const option of oneOf) {
-    if (!Array.isArray(option.enum) || option.enum.length !== 1) return node;
-    values.push(option.enum[0]);
+    if (Array.isArray(option.enum)) {
+      if (option.enum.length !== 1) return node;
+      values.push(option.enum[0]);
+      continue;
+    }
+    if (typeof option.const === "string") {
+      values.push(option.const);
+      continue;
+    }
+    return node;
   }
   return { ...node, type: "string", enum: values };
 }
@@ -801,11 +820,12 @@ function SchemaField({
           <Input.TextArea
             disabled={disabled}
             autoSize={{ minRows: 4, maxRows: 16 }}
+            placeholder={node["x-placeholder"]}
             {...control}
           />
         );
       }
-      return <Input disabled={disabled} {...control} />;
+      return <Input disabled={disabled} placeholder={node["x-placeholder"]} {...control} />;
     default:
       // 没有可识别类型（如 `serde_json::Value`，结构随所选目标变化）：
       // 带 x-target-schemas 时渲染结构化变体表单，否则按 JSON 文本处理，
