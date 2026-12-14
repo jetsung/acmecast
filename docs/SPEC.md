@@ -1164,7 +1164,7 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 **`local` 目标为 BREAKING 替换而非并存**：`LocalInput` 的 `cert_path` 字段已移除，`fullchain_path` 直接替换之（`#[serde(alias = "cert_path")]` 兜底旧输入反序列化）；schema 中不再出现 `cert_path`。前端 `migrateLegacyDeployInput` 已把存量 `cert_path` 回显为 `fullchain_path`、`ca_path` 回显派生的 `ca.cer` 路径，保存后落新字段。由于 serde `alias` 把新旧键视为同一字段，存量步骤回显后保存会同时带上两个键，后端在解析前经 `without_legacy_alias` 去重（`fullchain_path` 非空时丢弃 `cert_path`，新键优先），避免 `duplicate field` 报错。
 
 | `local` | `fullchain_path` / `ca_path` | `cert_path` | `ca_path` ← fullchain 同目录 `*.ca.cer` |
-| `ssh` | `fullchain_path` / `ca_path` | `cert_path` | 无派生——`ca_path` 缺省/留空即跳过 ca 文件（不按 `fullchain_path` 派生） |
+| `ssh` | `fullchain_path` / `ca_path` | `cert_path` | 无派生——`ca_path` 缺省/留空即跳过 ca 文件（不按 `fullchain_path` 派生）；`fullchain_path`/`ca_path`/`key_path` 整个留空时保存层按主域去通配裸域名补全默认文件名（`*.example.com` → `example.com.*`，与 `{domain}` 占位符语义一致） |
 | `s3` | `fullchain_filename` / `ca_filename` | `cert_filename` | `ca_filename` ← `<prefix>.ca.cer` |
 | `webdav` | `fullchain_path` / `ca_path` | `cert_path` | `ca_path` ← `<prefix>.ca.cer` |
 

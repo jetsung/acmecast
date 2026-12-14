@@ -114,8 +114,9 @@ pub struct SshInput {
     ///
     /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.fullchain.cer`
     /// 等（通配 `*.example.com` → `_wildcard.example.com.*`；无主域时回落
-    /// 静态名 `fullchain.cer`），未重保存的目录写法部署时同样兜底。相对
-    /// 文件名与「部署目录」拼接。支持 `{domain}` 占位符：取 `cert.apply`
+    /// 静态名 `fullchain.cer`），未重保存的目录写法部署时同样兜底。留空
+    /// 时保存层按去通配裸域名补全（`*.example.com` → `example.com.fullchain.cer`）。
+    /// 相对文件名与「部署目录」拼接。支持 `{domain}` 占位符：取 `cert.apply`
     /// 首个域名并**去除通配符**（`*.example.com` → `example.com`），保存时
     /// 已可解析则固化、否则部署时按部署证书展开。
     #[serde(default)]
@@ -123,15 +124,15 @@ pub struct SshInput {
     /// 远程的中间链路径；留空（或缺省）时跳过 ca 文件写入。
     ///
     /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.ca.cer` 等
-    /// （无主域时回落静态名 `ca.cer`）。支持 `{domain}` 占位符，语义同
-    /// `fullchain_path`。
+    /// （无主域时回落静态名 `ca.cer`）；留空时保存层按去通配裸域名补全。
+    /// 支持 `{domain}` 占位符，语义同 `fullchain_path`。
     #[serde(default)]
     pub ca_path: Option<String>,
     /// 远程的私钥路径。
     ///
     /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.key` 等
-    /// （无主域时回落静态名 `key`）。支持 `{domain}` 占位符，语义同
-    /// `fullchain_path`。
+    /// （无主域时回落静态名 `key`）；留空时保存层按去通配裸域名补全。
+    /// 支持 `{domain}` 占位符，语义同 `fullchain_path`。
     #[serde(default)]
     pub key_path: Option<String>,
     /// 远程证书文件的权限。
@@ -389,16 +390,17 @@ pub fn resolve_input(
 /// `fullchain_path` / `key_path` 补默认文件名。
 ///
 /// 与 `local` 同规则（仅 `/` 后缀，不探测远端目录），供保存时归一化与
-/// 执行期兜底共用；主域前缀已知（部署时从证书材料解析）时补
-/// `<prefix>.fullchain.cer` 等带前缀文件名，未知时回落静态名。留空补全
-/// 与保存层 `acmecast-store` 的 `fill_blank_remote_path` 同口径；执行层
-/// 是占位符展开前的最后一站，主域未知时直接落静态名，不写 `{domain}`
-/// 占位符——字面占位符落盘到远端文件系统没有意义。
+/// 执行期兜底共用。目录写法主域前缀已知（部署时从证书材料解析）时补
+/// `<prefix>.fullchain.cer` 等带前缀文件名（与证书库落盘同源），未知时
+/// 回落静态名；「整个留空」的兜底按去通配裸域名生成 `<bare>.fullchain.cer`
+/// 等。留空补全与保存层 `acmecast-store` 的 `fill_blank_remote_path`
+/// 同口径；执行层是占位符展开前的最后一站，主域未知时直接落静态名，
+/// 不写 `{domain}` 占位符——字面占位符落盘到远端文件系统没有意义。
 ///
 /// `ca_path` 不在此补全：留空表示「跳过中间链写入」是既有语义（见
 /// [`SshInput`] 的字段文档），保存层已对库内数据补全默认名，这里保留
 /// 跳过语义，向后兼容绕过保存层的 API 直调。
-pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>) {
+pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
@@ -411,13 +413,16 @@ pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>) {
         super::fill_directory_field(object, field, default_name);
     }
     // 目录写法补全后再兜底「整个留空」的必写文件：缺失/null/空串/纯空白
-    // 写入默认文件名（主域已知带前缀、未知静态名）。ca_path 留空 =
-    // 跳过中间链写入，不在此列。
+    // 写入默认文件名。留空补全按去通配裸域名（`*.example.com` →
+    // `example.com.fullchain.cer`，与 `{domain}` 占位符语义一致），主域
+    // 未知时落静态名。ca_path 留空 = 跳过中间链写入，不在此列。
+    let bare_file =
+        |suffix: &str| bare.map_or_else(|| suffix.to_owned(), |bare| format!("{bare}.{suffix}"));
     for (field, default_name) in [
-        ("fullchain_path", fullchain_name.as_str()),
-        ("key_path", key_name.as_str()),
+        ("fullchain_path", bare_file("fullchain.cer")),
+        ("key_path", bare_file("key")),
     ] {
-        super::fill_blank_field(object, field, default_name);
+        super::fill_blank_field(object, field, &default_name);
     }
 }
 
@@ -587,10 +592,13 @@ impl DeploymentTarget for SshTarget {
     ) -> Result<DeployOutcome> {
         // 目录写法在保存时已归一化；这里再补一次，覆盖未重新保存的历史配置。
         // 主域取本次部署的证书材料，与保存时按 `cert.apply` 主域补全同源。
+        // 目录写法沿用证书库落盘的 `_wildcard.` 前缀；「整个留空」的兜底
+        // 按去通配裸域名（与 `{domain}` 占位符语义一致）。
         let mut normalized = input.clone();
         normalize_ssh_config(
             &mut normalized,
             super::primary_domain_prefix(materials).as_deref(),
+            super::bare_primary_domain(materials).as_deref(),
         );
         // `{domain}` 占位符：按本次部署证书主域（去通配）展开；解析失败原样保留。
         let bare = super::bare_primary_domain(materials);
@@ -1494,7 +1502,7 @@ mod tests {
             "key_path": "/srv/ssl/"
         });
 
-        normalize_ssh_config(&mut input, None);
+        normalize_ssh_config(&mut input, None, None);
 
         assert_eq!(input["fullchain_path"], "/srv/ssl/fullchain.cer");
         assert_eq!(input["ca_path"], "/srv/ssl/ca.cer");
@@ -1509,7 +1517,11 @@ mod tests {
             "key_path": "/srv/ssl/"
         });
 
-        normalize_ssh_config(&mut input, Some("_wildcard.example.com"));
+        normalize_ssh_config(
+            &mut input,
+            Some("_wildcard.example.com"),
+            Some("example.com"),
+        );
 
         assert_eq!(
             input["fullchain_path"],
@@ -1532,17 +1544,31 @@ mod tests {
             "key_path": ""
         });
 
-        normalize_ssh_config(&mut input, None);
+        normalize_ssh_config(&mut input, None, None);
 
         assert_eq!(input["fullchain_path"], "fullchain.cer");
         assert_eq!(input["key_path"], "key");
         // ca_path 留空不补全：留空 = 跳过 ca 文件写入。
         assert!(input["ca_path"].is_null());
 
-        // 主域已知时补带前缀文件名。
+        // 主域已知时按去通配裸域名补全（与 {domain} 占位符语义一致）。
         let mut input = serde_json::json!({ "key_path": "  " });
-        normalize_ssh_config(&mut input, Some("example.com"));
+        normalize_ssh_config(&mut input, Some("example.com"), Some("example.com"));
         assert_eq!(input["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(input["key_path"], "example.com.key");
+
+        // 通配主域：目录写法带 _wildcard 前缀（与证书库落盘同源），留空
+        // 兜底取裸域名——两条命名分轨互不影响。
+        let mut input = serde_json::json!({ "fullchain_path": "/srv/ssl/", "key_path": "" });
+        normalize_ssh_config(
+            &mut input,
+            Some("_wildcard.example.com"),
+            Some("example.com"),
+        );
+        assert_eq!(
+            input["fullchain_path"],
+            "/srv/ssl/_wildcard.example.com.fullchain.cer"
+        );
         assert_eq!(input["key_path"], "example.com.key");
     }
 
@@ -1555,7 +1581,7 @@ mod tests {
             "key_path": "custom.key"
         });
 
-        normalize_ssh_config(&mut input, None);
+        normalize_ssh_config(&mut input, None, None);
 
         assert_eq!(input["fullchain_path"], "/srv/ssl/custom.crt");
         assert_eq!(input["key_path"], "custom.key");
@@ -1571,7 +1597,7 @@ mod tests {
             "ca_path": "/srv/ssl/",
             "key_path": "/srv/ssl/"
         });
-        normalize_ssh_config(&mut raw, None);
+        normalize_ssh_config(&mut raw, None, None);
         let input: SshInput = parse_input(&raw).unwrap();
         let config = resolve_input(&input, None, None, None).unwrap();
         let files = ssh_files(

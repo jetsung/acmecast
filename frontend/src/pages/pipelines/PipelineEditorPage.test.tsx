@@ -725,10 +725,12 @@ describe("PipelineEditorPage", () => {
     expect(screen.getByLabelText("key_path")).toBeTruthy();
     // 三个远端路径字段带「留空自动补全」占位文案（与后端保存层补全形态一致）。
     expect(
-      screen.getByPlaceholderText("留空时按 {domain}.fullchain.cer 自动补全"),
+      screen.getByPlaceholderText("留空时按主域裸域名补全（如 example.com.fullchain.cer）"),
     ).toBeTruthy();
-    expect(screen.getByPlaceholderText("留空时按 {domain}.ca.cer 自动补全")).toBeTruthy();
-    expect(screen.getByPlaceholderText("留空时按 {domain}.key 自动补全")).toBeTruthy();
+    expect(
+      screen.getByPlaceholderText("留空时按主域裸域名补全（如 example.com.ca.cer）"),
+    ).toBeTruthy();
+    expect(screen.getByPlaceholderText("留空时按主域裸域名补全（如 example.com.key）")).toBeTruthy();
     // 重载命令按 x-multiline 渲染为多行文本框。
     const reload = screen.getByLabelText("reload_command");
     expect(reload.tagName).toBe("TEXTAREA");

@@ -45,9 +45,11 @@ pub(crate) fn fill_directory_field(
 /// 兜底「整个留空」的字段。显式 null 与缺失同样视为留空（前端对未填字段
 /// 会提交 null）。非字符串的非空值原样保留。
 ///
-/// 默认文件名带 `{domain}` 占位符时，执行链在紧随其后的
-/// [`replace_domain_in_path`] 中按当次证书主域展开；保存层 `acmecast-store`
-/// 的 `fill_blank_remote_path` 与本函数同口径（两 crate 无依赖，各持一份）。
+/// 默认文件名按去通配裸域名生成（`*.example.com` → `example.com.key`，
+/// 与 `{domain}` 占位符语义一致）；带 `{domain}` 占位符的显式模板由执行链
+/// 在紧随其后的 [`replace_domain_in_path`] 中按当次证书主域展开。保存层
+/// `acmecast-store` 的 `fill_blank_remote_path` 与本函数同口径（两 crate
+/// 无依赖，各持一份）。
 pub(crate) fn fill_blank_field(
     config: &mut serde_json::Map<String, serde_json::Value>,
     field: &str,

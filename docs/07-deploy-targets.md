@@ -70,6 +70,11 @@
 - **目录写法**：`fullchain_path` / `ca_path` / `key_path` 以 `/` 结尾时保存
   即补全为 `fullchain.cer` / `ca.cer` / `key`；远端目录无法本地探测，只认 `/`
   后缀。
+- **留空自动补全**：保存流水线时，`fullchain_path` / `ca_path` / `key_path`
+  整个留空（缺失/空串/纯空白）会按本次证书主域的**去通配裸域名**补全默认
+  文件名（`*.example.com` → `example.com.fullchain.cer` / `example.com.ca.cer`
+  / `example.com.key`，与 `{domain}` 占位符语义一致）；主域未知时写入
+  `{domain}.*` 占位符，部署时按当次证书主域展开。
 - 远端写入与本地同构：临时文件 + `mv` 原子替换；证书内容经 **stdin 灌进
   `cat`**（不进命令行参数，避免出现在进程列表）；脚本 `set -e` +
   `trap ... EXIT` 保证失败清理。

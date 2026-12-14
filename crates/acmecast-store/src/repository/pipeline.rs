@@ -490,7 +490,13 @@ fn normalize_deploy_config(
     // 主域已知时入库即带前缀的真实路径；未知时 local/ssh 回落静态名、
     // s3/webdav 目录写法原样保留（部署时按本次主域展开，不落系统占位——
     // `{domain}` 只表达用户显式模板语义，避免同形不同义）。
+    //
+    // 目录写法补全沿用证书库落盘的 `_wildcard.` 前缀（`prefix`）；SSH 的
+    // 「整个留空」补全则按用户约定取去通配裸域名（`bare_domain`，
+    // `*.example.com` → `example.com.fullchain.cer`），与 `{domain}`
+    // 占位符的裸域语义对齐。
     let fallback_static = !matches!(target.as_str(), "s3" | "webdav");
+    let bare_file = |suffix: &str| bare_domain.map(|bare| format!("{bare}.{suffix}"));
     let fullchain_name = prefix
         .map(|prefix| format!("{prefix}.fullchain.cer"))
         .or(fallback_static.then(|| "fullchain.cer".to_owned()));
@@ -530,14 +536,11 @@ fn normalize_deploy_config(
                 replace_domain_placeholder(config, field, bare_domain);
             }
             // 留空（缺失/空串/纯空白）的远端路径自动补全默认文件名：主域
-            // 可解析按前缀固化真实文件名；不可解析写 `{domain}` 占位符，
-            // 部署执行期按当次证书主域展开（与既有目录补全的占位语义同源）。
-            let ssh_default = |suffix: &str| {
-                prefix.map_or_else(
-                    || format!("{{domain}}.{suffix}"),
-                    |prefix| format!("{prefix}.{suffix}"),
-                )
-            };
+            // 可解析按去通配裸域名固化（与 `{domain}` 占位符语义一致，
+            // `*.example.com` → `example.com.fullchain.cer`）；不可解析写
+            // `{domain}` 占位符，部署执行期按当次证书主域展开。
+            let ssh_default =
+                |suffix: &str| bare_file(suffix).unwrap_or_else(|| format!("{{domain}}.{suffix}"));
             for (field, default_name) in [
                 ("fullchain_path", ssh_default("fullchain.cer")),
                 ("ca_path", ssh_default("ca.cer")),
@@ -778,16 +781,30 @@ mod tests {
     }
 
     #[test]
-    fn ssh_wildcard_primary_domain_gets_wildcard_prefix() {
-        // 通配主域：*.example.com → _wildcard.example.com 前缀（与目录
-        // 补全、证书库落盘命名同源）。
+    fn ssh_wildcard_directory_path_gets_wildcard_prefix() {
+        // 通配主域：目录写法补全按证书库落盘命名带 _wildcard 前缀。
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "ssh",
-            json!({ "credential_id": 1, "key_path": "" }),
+            json!({ "credential_id": 1, "key_path": "/srv/ssl/" }),
         ));
         let config = &steps.last().expect("部署步骤应存在").input["config"];
-        assert_eq!(config["key_path"], "_wildcard.example.com.key");
+        assert_eq!(config["key_path"], "/srv/ssl/_wildcard.example.com.key");
+    }
+
+    #[test]
+    fn ssh_wildcard_blank_paths_use_bare_domain() {
+        // 通配主域：留空补全按去通配裸域名（与 {domain} 占位符语义一致），
+        // 而非证书库落盘的 _wildcard 前缀。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["*.example.com"]),
+            "ssh",
+            json!({ "credential_id": 1, "fullchain_path": "", "ca_path": "", "key_path": "" }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(config["ca_path"], "example.com.ca.cer");
+        assert_eq!(config["key_path"], "example.com.key");
     }
 
     #[test]

@@ -724,12 +724,14 @@ const SSH_LABELS: Record<string, string> = {
 
 /**
  * SSH 变体远端路径字段的留空补全提示：与后端保存层 `normalize_deploy_config`
- * 的补全形态一致——留空时按当次证书主域展开 `{domain}.*` 默认文件名。
+ * 的补全形态一致——留空时按当次证书主域去通配裸域名补全默认文件名
+ * （`*.example.com` → `example.com.fullchain.cer`），与 `{domain}`
+ * 占位符的裸域语义对齐；主域未知时写入 `{domain}.*` 占位符，部署期展开。
  */
 const SSH_PATH_PLACEHOLDERS: Record<string, string> = {
-  fullchain_path: "留空时按 {domain}.fullchain.cer 自动补全",
-  ca_path: "留空时按 {domain}.ca.cer 自动补全",
-  key_path: "留空时按 {domain}.key 自动补全",
+  fullchain_path: "留空时按主域裸域名补全（如 example.com.fullchain.cer）",
+  ca_path: "留空时按主域裸域名补全（如 example.com.ca.cer）",
+  key_path: "留空时按主域裸域名补全（如 example.com.key）",
 };
 
 /**
