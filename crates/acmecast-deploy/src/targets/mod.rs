@@ -40,6 +40,30 @@ pub(crate) fn fill_directory_field(
     *value = filled;
 }
 
+/// SSH 远端路径的留空补全：字段缺失、null、空串或纯空白时写入默认文件名。
+/// 与 [`fill_directory_field`] 的目录判据（`/` 结尾才补全）互补：这里只
+/// 兜底「整个留空」的字段。显式 null 与缺失同样视为留空（前端对未填字段
+/// 会提交 null）。非字符串的非空值原样保留。
+///
+/// 默认文件名带 `{domain}` 占位符时，执行链在紧随其后的
+/// [`replace_domain_in_path`] 中按当次证书主域展开；保存层 `acmecast-store`
+/// 的 `fill_blank_remote_path` 与本函数同口径（两 crate 无依赖，各持一份）。
+pub(crate) fn fill_blank_field(
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    default_name: &str,
+) {
+    match config.get(field) {
+        None | Some(serde_json::Value::Null) => {}
+        Some(serde_json::Value::String(value)) if value.trim().is_empty() => {}
+        Some(_) => return,
+    }
+    config.insert(
+        field.to_owned(),
+        serde_json::Value::String(default_name.to_owned()),
+    );
+}
+
 /// 归一化对象键/基路径前缀：去空白与首尾 `/`，非空时补一个 `/`。
 pub(crate) fn normalize_joined_prefix(
     config: &mut serde_json::Map<String, serde_json::Value>,

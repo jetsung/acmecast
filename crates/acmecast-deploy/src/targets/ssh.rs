@@ -385,11 +385,19 @@ pub fn resolve_input(
     })
 }
 
-/// 补全 SSH 路径字段的目录写法。
+/// 补全 SSH 路径字段的目录写法，并对留空（缺失/null/空串/纯空白）的
+/// `fullchain_path` / `key_path` 补默认文件名。
 ///
-/// 与 `local` 同规则（仅 `/` 后缀，不探测远端目录），供保存时归一化与执行期
-/// 兜底共用；主域前缀已知（部署时从证书材料解析）时补 `<prefix>.fullchain.cer`
-/// 等带前缀文件名，未知时回落静态名。
+/// 与 `local` 同规则（仅 `/` 后缀，不探测远端目录），供保存时归一化与
+/// 执行期兜底共用；主域前缀已知（部署时从证书材料解析）时补
+/// `<prefix>.fullchain.cer` 等带前缀文件名，未知时回落静态名。留空补全
+/// 与保存层 `acmecast-store` 的 `fill_blank_remote_path` 同口径；执行层
+/// 是占位符展开前的最后一站，主域未知时直接落静态名，不写 `{domain}`
+/// 占位符——字面占位符落盘到远端文件系统没有意义。
+///
+/// `ca_path` 不在此补全：留空表示「跳过中间链写入」是既有语义（见
+/// [`SshInput`] 的字段文档），保存层已对库内数据补全默认名，这里保留
+/// 跳过语义，向后兼容绕过保存层的 API 直调。
 pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
@@ -402,10 +410,18 @@ pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>) {
     ] {
         super::fill_directory_field(object, field, default_name);
     }
+    // 目录写法补全后再兜底「整个留空」的必写文件：缺失/null/空串/纯空白
+    // 写入默认文件名（主域已知带前缀、未知静态名）。ca_path 留空 =
+    // 跳过中间链写入，不在此列。
+    for (field, default_name) in [
+        ("fullchain_path", fullchain_name.as_str()),
+        ("key_path", key_name.as_str()),
+    ] {
+        super::fill_blank_field(object, field, default_name);
+    }
 }
 
 /// 远端路径是目录时按默认文件名写入该目录。
-///
 /// SSH 无法在本地探测远端目录，仅以 `/` 结尾判定——用户按目录写就得把
 /// 斜杠带上，语义清晰且不多花一次远端命令。
 fn resolve_remote_path(path: &str, default_name: &str) -> String {
@@ -1501,6 +1517,48 @@ mod tests {
         );
         assert_eq!(input["ca_path"], "/tmp/t1/_wildcard.example.com.ca.cer");
         assert_eq!(input["key_path"], "/srv/ssl/_wildcard.example.com.key");
+    }
+
+    /// 留空（缺失/null/空串/纯空白）的 fullchain/key 路径补默认文件名；
+    /// 主域未知时落静态名（不写 `{domain}` 占位符——字面占位符落盘到
+    /// 远端文件系统没有意义）。ca_path 留空 = 跳过中间链写入，不补全。
+    #[test]
+    fn blank_paths_get_default_names_and_blank_ca_stays_skipped() {
+        let mut input = serde_json::json!({
+            "credential_id": 1,
+            // fullchain 缺失、ca 显式 null、key 空串、（第四形态纯空白
+            // 由保存层与集成测试覆盖，这里覆盖三种执行层直面的形态）。
+            "ca_path": serde_json::Value::Null,
+            "key_path": ""
+        });
+
+        normalize_ssh_config(&mut input, None);
+
+        assert_eq!(input["fullchain_path"], "fullchain.cer");
+        assert_eq!(input["key_path"], "key");
+        // ca_path 留空不补全：留空 = 跳过 ca 文件写入。
+        assert!(input["ca_path"].is_null());
+
+        // 主域已知时补带前缀文件名。
+        let mut input = serde_json::json!({ "key_path": "  " });
+        normalize_ssh_config(&mut input, Some("example.com"));
+        assert_eq!(input["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(input["key_path"], "example.com.key");
+    }
+
+    /// 非空字符串（含无尾斜杠的相对/绝对路径）不被留空补全覆盖。
+    #[test]
+    fn non_blank_paths_are_left_alone_by_the_blank_fallback() {
+        let mut input = serde_json::json!({
+            "credential_id": 1,
+            "fullchain_path": "/srv/ssl/custom.crt",
+            "key_path": "custom.key"
+        });
+
+        normalize_ssh_config(&mut input, None);
+
+        assert_eq!(input["fullchain_path"], "/srv/ssl/custom.crt");
+        assert_eq!(input["key_path"], "custom.key");
     }
 
     #[test]

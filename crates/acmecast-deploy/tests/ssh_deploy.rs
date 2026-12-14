@@ -946,6 +946,95 @@ async fn trailing_slash_paths_get_the_default_file_names() {
     assert!(remote.file("/etc/nginx/ssl/key").is_some());
 }
 
+/// 留空（缺失/null/空串）的 `fullchain_path` / `key_path` 由执行层兜底补
+/// 默认文件名——与保存层 `fill_blank_remote_path` 同口径；历史配置保存时
+/// 证书未签出、主域未知，这里以无前缀静态名验证兜底路径，不依赖证书解析。
+///
+/// `ca_path` 留空 = 跳过中间链写入，不补全（既有语义），三个字段各以
+/// 一种留空形态覆盖。
+#[tokio::test]
+async fn blank_fullchain_and_key_paths_get_default_file_names() {
+    let (db, store, cipher, remote, used) = setup().await;
+    let id = seed_credential(
+        db,
+        &cipher,
+        "ssh.key",
+        "SSH 凭据",
+        json!({ "password": "s3cret" }),
+    )
+    .await;
+
+    let outcome = target(&remote, &used)
+        .deploy(
+            &json!({
+                "host": "web-1",
+                "user": "root",
+                "auth": { "kind": "password", "credential_id": id },
+                // fullchain_path 缺失、ca_path 显式 null（应跳过）、
+                // key_path 空串——三种留空形态；路径以相对文件名补全，
+                // 由部署目录拼接成绝对路径。
+                "deploy_dir": "/etc/ssl",
+                "ca_path": serde_json::Value::Null,
+                "key_path": "",
+            }),
+            &chained_materials(),
+            &store,
+            DeployMode::Write,
+        )
+        .await
+        .expect("留空路径应被兜底补全并部署成功");
+
+    assert_eq!(
+        outcome.paths,
+        vec![
+            "/etc/ssl/fullchain.cer".to_owned(),
+            "/etc/ssl/key".to_owned()
+        ]
+    );
+    assert!(remote.file("/etc/ssl/fullchain.cer").is_some());
+    assert!(remote.file("/etc/ssl/key").is_some());
+    // ca_path 留空不写 ca 文件：跳过语义保留。
+    assert!(remote.file("/etc/ssl/ca.cer").is_none());
+}
+
+/// 非空值不被留空补全覆盖：用户显式配置的文件名原样生效。
+#[tokio::test]
+async fn explicit_paths_are_not_overwritten_by_the_blank_fallback() {
+    let (db, store, cipher, remote, used) = setup().await;
+    let id = seed_credential(
+        db,
+        &cipher,
+        "ssh.key",
+        "SSH 凭据",
+        json!({ "password": "s3cret" }),
+    )
+    .await;
+
+    let outcome = target(&remote, &used)
+        .deploy(
+            &json!({
+                "host": "web-1",
+                "user": "root",
+                "auth": { "kind": "password", "credential_id": id },
+                "fullchain_path": "/srv/ssl/custom.crt",
+                "key_path": "/srv/ssl/custom.key",
+            }),
+            &materials(),
+            &store,
+            DeployMode::Write,
+        )
+        .await
+        .expect("显式路径应原样部署");
+
+    assert_eq!(
+        outcome.paths,
+        vec![
+            "/srv/ssl/custom.crt".to_owned(),
+            "/srv/ssl/custom.key".to_owned()
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_single_cert_chain_skips_the_ca_file() {
     let (db, store, cipher, remote, used) = setup().await;
