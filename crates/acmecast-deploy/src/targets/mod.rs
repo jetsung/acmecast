@@ -82,44 +82,12 @@ pub(crate) fn normalize_joined_prefix(
     };
 }
 
-/// 证书主域 → 文件名前缀（`*.example.com` → `_wildcard.example.com`）。
-///
-/// 与 `certs/ssl/` 落盘命名同源的清洗规则：通配转 `_wildcard`，其余字符
-/// 保留字母数字与 `. - _`，空结果回落 `certificate`。
-pub(crate) fn domain_file_prefix(domain: &str) -> String {
-    let normalized = if let Some(stripped) = domain.strip_prefix("*.") {
-        format!("_wildcard.{stripped}")
-    } else if domain == "*" {
-        "_wildcard".to_owned()
-    } else {
-        domain.to_owned()
-    };
-    let cleaned: String = normalized
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
-            _ => '_',
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "certificate".to_owned()
-    } else {
-        cleaned
-    }
-}
-
-/// 从证书材料解析主域并转文件名前缀；无主域时返回 `None`。
-pub(crate) fn primary_domain_prefix(materials: &CertMaterials) -> Option<String> {
-    let leaf = acmecast_cert::parse_pem_leaf(&materials.chain_pem).ok()?;
-    let domain = leaf.primary_domain()?;
-    Some(domain_file_prefix(domain))
-}
-
 /// 从证书材料解析主域的**去通配裸域名**（`*.example.com` → `example.com`）。
 ///
-/// 与 [`primary_domain_prefix`] 的差异：后者经 `domain_file_prefix` 保留
-/// `_wildcard.` 前缀（系统目录补全与对象键同源命名），本函数返回裸域——
-/// `{domain}` 用户模板占位符的展开值。
+/// 部署侧目录写法与留空补全的统一取值：四文件目标（`local/ssh/s3/webdav`）
+/// 的默认文件名都按裸域派生（`example.com.fullchain.cer`），与 `{domain}`
+/// 用户模板占位符同语义。证书库 `certs/ssl/` 落盘仍用 `_wildcard.` 前缀
+/// （`acmecast-store::filestore::domain_file_prefix`），两侧命名有意脱钩。
 pub(crate) fn bare_primary_domain(materials: &CertMaterials) -> Option<String> {
     let leaf = acmecast_cert::parse_pem_leaf(&materials.chain_pem).ok()?;
     let domain = leaf.primary_domain()?;
@@ -140,14 +108,16 @@ pub(crate) fn replace_domain_in_path(path: &mut String, bare_domain: Option<&str
 
 /// 目录补全的三件默认文件名（fullchain / ca / key 顺序）。
 ///
-/// 主域前缀已知时为 `<prefix>.fullchain.cer` 等（与 `certs/ssl/` 落盘命名
-/// 同源）；未知时回落静态名 `fullchain.cer` / `ca.cer` / `key`。
-pub(crate) fn default_file_names(prefix: Option<&str>) -> [String; 3] {
-    match prefix {
-        Some(prefix) => [
-            format!("{prefix}.fullchain.cer"),
-            format!("{prefix}.ca.cer"),
-            format!("{prefix}.key"),
+/// 主域裸域名已知时为 `<bare>.fullchain.cer` 等（`*.example.com` →
+/// `example.com.fullchain.cer`，与 `{domain}` 占位符同语义）；未知时回落
+/// 静态名 `fullchain.cer` / `ca.cer` / `key`。证书库 `certs/ssl/` 落盘的
+/// `_wildcard.` 前缀命名与部署侧无关（有意脱钩）。
+pub(crate) fn default_file_names(bare: Option<&str>) -> [String; 3] {
+    match bare {
+        Some(bare) => [
+            format!("{bare}.fullchain.cer"),
+            format!("{bare}.ca.cer"),
+            format!("{bare}.key"),
         ],
         None => [
             "fullchain.cer".to_owned(),

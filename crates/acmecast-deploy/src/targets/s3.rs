@@ -28,10 +28,10 @@ pub struct S3Input {
     pub prefix: Option<String>,
     /// 完整证书链对象键模板；可选，含 `{domain}` 占位。
     ///
-    /// 未填时按主域派生 `<主域>.fullchain.cer`（`*` 已归一为 `_wildcard`）。
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.fullchain.cer`
-    /// 等（通配 `*.example.com` → `_wildcard.example.com.*`；无主域时目录
-    /// 原样保留，部署时按部署证书主域展开）。
+    /// 未填时按主域派生 `<裸域>.fullchain.cer`（通配 `*.example.com` →
+    /// `example.com.fullchain.cer`）。以 `/` 结尾视为目录，保存时按当前证书
+    /// 主域补为 `<裸域>.fullchain.cer` 等（无主域时目录原样保留，部署时按
+    /// 部署证书主域展开）。
     ///
     /// `{domain}` 占位符：取 `cert.apply` 首个域名并**去除通配符**
     /// （`*.example.com` → `example.com`），保存时已可解析则固化、否则部署
@@ -39,15 +39,15 @@ pub struct S3Input {
     #[serde(default)]
     pub fullchain_filename: Option<String>,
     /// 中间链对象键模板；可选，含 `{domain}` 占位（去通配裸域），未填时按
-    /// 主域派生 `<主域>.ca.cer`。
+    /// 主域派生 `<裸域>.ca.cer`。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.ca.cer` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.ca.cer` 等
     /// （无主域时目录原样保留，部署时按部署证书主域展开）。
     #[serde(default)]
     pub ca_filename: Option<String>,
-    /// 私钥对象键模板；可选，含 `{domain}` 占位，未填时按主域派生 `<主域>.key`。
+    /// 私钥对象键模板；可选，含 `{domain}` 占位，未填时按主域派生 `<裸域>.key`。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.key` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.key` 等
     /// （无主域时目录原样保留，部署时按部署证书主域展开）。
     #[serde(default)]
     pub key_filename: Option<String>,
@@ -71,34 +71,35 @@ fn normalize_prefix(raw: Option<&str>) -> String {
 /// 渲染对象键模板；未填时按主域派生默认文件名。
 ///
 /// 仍以 `/` 结尾的模板（历史配置未重保存）按目录兜底：拼上默认文件名，
-/// 与保存时补全后的路径一致。`suffix` 用完整文件名（`fullchain.cer` 等），
-/// 保持与 `certs/ssl/` 落盘命名同源。
+/// 与保存时补全后的对象键一致。默认名统一按去通配裸域名（`*.example.com`
+/// → `example.com.fullchain.cer`，与 `{domain}` 占位符同语义；证书库
+/// `certs/ssl/` 落盘的 `_wildcard.` 前缀与部署侧脱钩）。`suffix` 用完整
+/// 文件名（`fullchain.cer` 等）。
 fn render_filename(template: Option<&str>, domain: &str, suffix: &str) -> String {
-    let safe = domain_file_prefix(domain);
-    // `{domain}` 用户模板为去通配裸域；目录写法的默认名保持 `_wildcard` 同源。
     let bare = domain.strip_prefix("*.").unwrap_or(domain);
     match template.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(template) if template.ends_with('/') => format!("{template}{safe}.{suffix}"),
+        Some(template) if template.ends_with('/') => format!("{template}{bare}.{suffix}"),
         Some(template) => template.replace("{domain}", bare),
-        None => format!("{safe}.{suffix}"),
+        None => format!("{bare}.{suffix}"),
     }
 }
 
 /// 补全 S3 对象键字段的目录写法。
 ///
 /// 保存时由仓储层做同一补全；这里作为未重新保存的历史配置的执行期兜底。
-/// 主域前缀已知时补 `<prefix>.fullchain.cer` 等带前缀对象键；未知时补成含
-/// `{domain}` 的占位模板，真实前缀在部署时按主域展开。
-pub(crate) fn normalize_s3_config(value: &mut Value, prefix: Option<&str>) {
+/// 主域裸域名已知时补 `<裸域>.fullchain.cer` 等对象键（去通配裸域，与
+/// `{domain}` 占位符同语义）；未知时补成含 `{domain}` 的占位模板，真实
+/// 域名在部署时按主域展开。
+pub(crate) fn normalize_s3_config(value: &mut Value, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
     super::normalize_joined_prefix(object, "prefix");
-    let [fullchain_name, ca_name, key_name] = match prefix {
-        Some(prefix) => [
-            format!("{prefix}.fullchain.cer"),
-            format!("{prefix}.ca.cer"),
-            format!("{prefix}.key"),
+    let [fullchain_name, ca_name, key_name] = match bare {
+        Some(bare) => [
+            format!("{bare}.fullchain.cer"),
+            format!("{bare}.ca.cer"),
+            format!("{bare}.key"),
         ],
         None => [
             "{domain}.fullchain.cer".to_owned(),
@@ -136,28 +137,6 @@ fn s3_objects(input: &S3Input, materials: &CertMaterials, domain: &str) -> Vec<(
         materials.key_pem.clone(),
     ));
     objects
-}
-
-fn domain_file_prefix(domain: &str) -> String {
-    let normalized = if let Some(stripped) = domain.strip_prefix("*.") {
-        format!("_wildcard.{stripped}")
-    } else if domain == "*" {
-        "_wildcard".to_owned()
-    } else {
-        domain.to_owned()
-    };
-    let cleaned: String = normalized
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
-            _ => '_',
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "certificate".to_owned()
-    } else {
-        cleaned
-    }
 }
 
 #[async_trait]
@@ -218,7 +197,7 @@ impl DeploymentTarget for S3Target {
         let mut normalized = input.clone();
         normalize_s3_config(
             &mut normalized,
-            super::primary_domain_prefix(materials).as_deref(),
+            super::bare_primary_domain(materials).as_deref(),
         );
         let input: S3Input = parse_input(&normalized)?;
 
@@ -442,16 +421,16 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_domains_use_the_wildcard_prefix() {
+    fn wildcard_domains_use_the_bare_domain() {
         let input = input(json!({ "credential_id": 1 }));
         let keys: Vec<String> = s3_objects(&input, &chained_materials(), "*.example.com")
             .into_iter()
             .map(|(key, _)| key)
             .collect();
 
-        assert_eq!(keys[0], "_wildcard.example.com.fullchain.cer");
-        assert_eq!(keys[1], "_wildcard.example.com.ca.cer");
-        assert_eq!(keys[2], "_wildcard.example.com.key");
+        assert_eq!(keys[0], "example.com.fullchain.cer");
+        assert_eq!(keys[1], "example.com.ca.cer");
+        assert_eq!(keys[2], "example.com.key");
     }
 
     /// 绝对对象键（`/` 开头）与 prefix 衔接时只允许一个 `/`。
@@ -480,16 +459,13 @@ mod tests {
             render_filename(Some("{domain}.fullchain.cer"), &wildcard, "fullchain.cer"),
             "example.com.fullchain.cer"
         );
-        // 目录写法保持 `_wildcard` 同源默认名（与证书库落盘一致）。
+        // 目录写法与未填模板都按去通配裸域名派生默认键（与 {domain}
+        // 占位符同语义；证书库落盘的 _wildcard. 命名与部署侧脱钩）。
         assert_eq!(
             render_filename(Some("certs/"), &wildcard, "key"),
-            "certs/_wildcard.example.com.key"
+            "certs/example.com.key"
         );
-        // 未填模板回落 `_wildcard` 同源默认键。
-        assert_eq!(
-            render_filename(None, &wildcard, "key"),
-            "_wildcard.example.com.key"
-        );
+        assert_eq!(render_filename(None, &wildcard, "key"), "example.com.key");
     }
 
     #[test]
@@ -524,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn a_known_primary_domain_prefills_prefixed_object_keys() {
+    fn a_known_primary_domain_prefills_bare_object_keys() {
         let mut raw = json!({
             "credential_id": 1,
             "prefix": "acme",
@@ -533,15 +509,12 @@ mod tests {
             "key_filename": "my-keys/"
         });
 
-        normalize_s3_config(&mut raw, Some("_wildcard.example.com"));
+        normalize_s3_config(&mut raw, Some("example.com"));
 
         assert_eq!(raw["prefix"], "acme/");
-        assert_eq!(
-            raw["fullchain_filename"],
-            "certs/_wildcard.example.com.fullchain.cer"
-        );
-        assert_eq!(raw["ca_filename"], "certs/_wildcard.example.com.ca.cer");
-        assert_eq!(raw["key_filename"], "my-keys/_wildcard.example.com.key");
+        assert_eq!(raw["fullchain_filename"], "certs/example.com.fullchain.cer");
+        assert_eq!(raw["ca_filename"], "certs/example.com.ca.cer");
+        assert_eq!(raw["key_filename"], "my-keys/example.com.key");
     }
 
     #[test]

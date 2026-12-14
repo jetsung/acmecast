@@ -328,36 +328,36 @@ impl<'db> PipelineRepository<'db> {
     }
 }
 
-/// 对 `cert.deploy` 步骤的目录写法做补全。
+/// 对 `cert.deploy` 步骤的路径字段做补全（目录写法 + 留空兜底）。
 ///
 /// 只处理文件类目标（`local` / `ssh` / `s3` / `webdav`）：路径字段以 `/`
-/// 结尾时视为目录，补上该目标的默认文件名（与 `certs/ssl/` 落盘命名同源）。
-/// 主域优先取同流水线 `cert.apply` 步骤的 `domains[0]`（经 `domain_file_prefix`
-/// 转前缀，通配 `*.example.com` → `_wildcard.example.com`），同时提取去通配
-/// 裸域名（`*.example.com` → `example.com`，供 `{domain}` 占位符替换）。主域
-/// 可解析时目录字段直接拼带前缀文件名入库并固化占位符，否则 `local/ssh`
-/// 回落静态名、`s3/webdav` 目录写法原样保留（部署期按材料展开）。非
-/// `cert.deploy` 步骤与其它目标原样保留。
+/// 结尾时视为目录补默认文件名；`local/ssh` 的路径字段「整个留空」（缺失/
+/// null/空串/纯空白）时也补默认文件名。补全统一按去通配裸域名命名
+/// （主域 `*.example.com` → `example.com.fullchain.cer`，与 `{domain}`
+/// 占位符同语义；注意 `certs/ssl/` 证书库落盘仍用 `_wildcard.` 前缀，
+/// 两者有意脱钩）。主域优先取同流水线 `cert.apply` 步骤的 `domains[0]`。
+/// 主域可解析时补真实文件名入库并固化占位符，否则 `local/ssh` 回落
+/// `{domain}` 占位符，`s3/webdav` 目录写法原样保留（部署期按材料展开）。
+/// 非 `cert.deploy` 步骤与其它目标原样保留。
 fn normalize_deploy_inputs(steps: &mut [PipelineStepInput]) {
     let primary = steps
         .iter()
         .filter(|step| step.type_id.trim() == "cert.apply")
         .find_map(|step| find_primary_domain(&step.input));
-    let prefix = primary.as_deref().map(crate::filestore::domain_file_prefix);
     let bare_domain = primary.as_deref().and_then(strip_wildcard);
     for step in steps {
         if step.type_id.trim() != "cert.deploy" {
             continue;
         }
-        normalize_deploy_config(&mut step.input, prefix.as_deref(), bare_domain);
+        normalize_deploy_config(&mut step.input, bare_domain);
     }
 }
 
 /// 去除通配符得到裸域名：`*.example.com` → `example.com`；裸 `*` 视为无值。
 ///
 /// 与 [`crate::filestore::domain_file_prefix`] 的差异：后者把 `*.` 映射为
-/// `_wildcard.` 前缀（对象键/文件名与证书库落盘同源），本函数返回裸域——
-/// `{domain}` 占位符的取值语义。
+/// `_wildcard.` 前缀（证书库 `certs/ssl/` 落盘命名），本函数返回裸域——
+/// 部署侧目录/留空补全与 `{domain}` 占位符的统一取值语义（两者有意脱钩）。
 fn strip_wildcard(domain: &str) -> Option<&str> {
     let stripped = domain.strip_prefix("*.");
     let bare = stripped.unwrap_or(domain);
@@ -465,12 +465,9 @@ fn find_primary_domain(input: &serde_json::Value) -> Option<String> {
     parse_apply_domains(input).into_iter().next()
 }
 
-/// 按 `target` 分支补全 `config` 里的目录字段并固化 `{domain}` 占位符。
-fn normalize_deploy_config(
-    input: &mut serde_json::Value,
-    prefix: Option<&str>,
-    bare_domain: Option<&str>,
-) {
+/// 按 `target` 分支补全 `config` 里的目录字段与留空路径，并固化
+/// `{domain}` 占位符。默认文件名统一按去通配裸域名（`bare_domain`）派生。
+fn normalize_deploy_config(input: &mut serde_json::Value, bare_domain: Option<&str>) {
     let Some(object) = input.as_object_mut() else {
         return;
     };
@@ -487,25 +484,34 @@ fn normalize_deploy_config(
         return;
     };
 
-    // 主域已知时入库即带前缀的真实路径；未知时 local/ssh 回落静态名、
-    // s3/webdav 目录写法原样保留（部署时按本次主域展开，不落系统占位——
-    // `{domain}` 只表达用户显式模板语义，避免同形不同义）。
+    // 主域已知时目录写法入库即带裸域名的真实路径；未知时 local/ssh 目录
+    // 写法回落 `{domain}` 占位符、s3/webdav 目录写法原样保留（部署时按
+    // 本次主域展开——`{domain}` 只表达系统兜底与用户显式模板语义，避免
+    // 同形不同义）。
     //
-    // 目录写法补全沿用证书库落盘的 `_wildcard.` 前缀（`prefix`）；SSH 的
-    // 「整个留空」补全则按用户约定取去通配裸域名（`bare_domain`，
-    // `*.example.com` → `example.com.fullchain.cer`），与 `{domain}`
-    // 占位符的裸域语义对齐。
+    // 目录写法与「整个留空」补全统一取去通配裸域名（`bare_domain`，
+    // `*.example.com` → `example.com.fullchain.cer`），四文件目标同轨，
+    // 与 `{domain}` 占位符的裸域语义一致；证书库 `certs/ssl/` 落盘仍用
+    // `_wildcard.` 前缀，部署侧命名与其脱钩。
     let fallback_static = !matches!(target.as_str(), "s3" | "webdav");
-    let bare_file = |suffix: &str| bare_domain.map(|bare| format!("{bare}.{suffix}"));
-    let fullchain_name = prefix
-        .map(|prefix| format!("{prefix}.fullchain.cer"))
-        .or(fallback_static.then(|| "fullchain.cer".to_owned()));
-    let ca_name = prefix
-        .map(|prefix| format!("{prefix}.ca.cer"))
-        .or(fallback_static.then(|| "ca.cer".to_owned()));
-    let key_name = prefix
-        .map(|prefix| format!("{prefix}.key"))
-        .or(fallback_static.then(|| "key".to_owned()));
+    let bare_file = |suffix: &str| {
+        bare_domain.map_or_else(
+            || format!("{{domain}}.{suffix}"),
+            |bare| format!("{bare}.{suffix}"),
+        )
+    };
+    // s3/webdav 主域未知时目录写法原样保留（不落 `{domain}` 系统占位）。
+    let fullchain_name = fallback_static.then(|| bare_file("fullchain.cer"));
+    let ca_name = fallback_static.then(|| bare_file("ca.cer"));
+    let key_name = fallback_static.then(|| bare_file("key"));
+    let (s3_fullchain_name, s3_ca_name, s3_key_name) = match bare_domain {
+        Some(bare) => (
+            Some(format!("{bare}.fullchain.cer")),
+            Some(format!("{bare}.ca.cer")),
+            Some(format!("{bare}.key")),
+        ),
+        None => (None, None, None),
+    };
 
     match target.as_str() {
         "local" => {
@@ -519,6 +525,17 @@ fn normalize_deploy_config(
             ] {
                 fill_directory_field(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
+            }
+            // 留空（缺失/空串/纯空白）的必写文件路径自动补全默认文件名，
+            // 与 SSH 同轨：主域可解析按去通配裸域名固化，不可解析写
+            // `{domain}` 占位符，部署执行期按当次证书主域展开。ca_path
+            // 不补：`None`（缺失）时执行层按 fullchain 词干派生 `<stem>.ca.cer`，
+            // 显式空串 = 跳过中间链写入，补名会破坏这两条既有语义。
+            for (field, default_name) in [
+                ("fullchain_path", bare_file("fullchain.cer")),
+                ("key_path", bare_file("key")),
+            ] {
+                fill_blank_remote_path(config, field, &default_name);
             }
         }
         "ssh" => {
@@ -539,12 +556,10 @@ fn normalize_deploy_config(
             // 可解析按去通配裸域名固化（与 `{domain}` 占位符语义一致，
             // `*.example.com` → `example.com.fullchain.cer`）；不可解析写
             // `{domain}` 占位符，部署执行期按当次证书主域展开。
-            let ssh_default =
-                |suffix: &str| bare_file(suffix).unwrap_or_else(|| format!("{{domain}}.{suffix}"));
             for (field, default_name) in [
-                ("fullchain_path", ssh_default("fullchain.cer")),
-                ("ca_path", ssh_default("ca.cer")),
-                ("key_path", ssh_default("key")),
+                ("fullchain_path", bare_file("fullchain.cer")),
+                ("ca_path", bare_file("ca.cer")),
+                ("key_path", bare_file("key")),
             ] {
                 fill_blank_remote_path(config, field, &default_name);
             }
@@ -553,9 +568,9 @@ fn normalize_deploy_config(
             normalize_joined_prefix(config, "prefix");
             replace_domain_placeholder(config, "prefix", bare_domain);
             for (field, default_name) in [
-                ("fullchain_filename", fullchain_name.as_deref()),
-                ("ca_filename", ca_name.as_deref()),
-                ("key_filename", key_name.as_deref()),
+                ("fullchain_filename", s3_fullchain_name.as_deref()),
+                ("ca_filename", s3_ca_name.as_deref()),
+                ("key_filename", s3_key_name.as_deref()),
             ] {
                 fill_directory_field(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
@@ -565,9 +580,9 @@ fn normalize_deploy_config(
             normalize_joined_prefix(config, "base_path");
             replace_domain_placeholder(config, "base_path", bare_domain);
             for (field, default_name) in [
-                ("fullchain_path", fullchain_name.as_deref()),
-                ("ca_path", ca_name.as_deref()),
-                ("key_path", key_name.as_deref()),
+                ("fullchain_path", s3_fullchain_name.as_deref()),
+                ("ca_path", s3_ca_name.as_deref()),
+                ("key_path", s3_key_name.as_deref()),
             ] {
                 fill_directory_field(config, field, default_name);
                 replace_domain_placeholder(config, field, bare_domain);
@@ -716,6 +731,8 @@ mod tests {
 
     #[test]
     fn local_directory_paths_get_the_default_file_names() {
+        // 主域未知（本用例无 cert.apply）：目录写法回落 `{domain}` 占位符，
+        // 部署执行期按当次证书主域展开。
         let step = normalized(deploy_step(
             "local",
             json!({
@@ -731,9 +748,9 @@ mod tests {
             json!({
                 "target": "local",
                 "config": {
-                    "fullchain_path": "/data/certs/ssl/fullchain.cer",
-                    "ca_path": "/data/certs/ssl/ca.cer",
-                    "key_path": "/data/certs/ssl/key",
+                    "fullchain_path": "/data/certs/ssl/{domain}.fullchain.cer",
+                    "ca_path": "/data/certs/ssl/{domain}.ca.cer",
+                    "key_path": "/data/certs/ssl/{domain}.key",
                     "reload_command": "nginx -s reload"
                 }
             })
@@ -752,11 +769,11 @@ mod tests {
         ));
         let config = &step.input["config"];
 
-        assert_eq!(config["fullchain_path"], "/srv/ssl/fullchain.cer");
-        assert_eq!(config["key_path"], "/srv/ssl/key");
-        // 目录写法照常补全；留空的 ca_path 自本次变更加入留空补全：主域
-        // 未知（本用例无 cert.apply）时写 {domain} 占位符，执行层按当次
-        // 证书主域展开。
+        // 目录写法照常补全：主域未知（本用例无 cert.apply）时回落 {domain}
+        // 占位符，执行层按当次证书主域展开；留空的 ca_path 也在留空补全
+        // 范围内。
+        assert_eq!(config["fullchain_path"], "/srv/ssl/{domain}.fullchain.cer");
+        assert_eq!(config["key_path"], "/srv/ssl/{domain}.key");
         assert_eq!(config["ca_path"], "{domain}.ca.cer");
     }
 
@@ -781,15 +798,16 @@ mod tests {
     }
 
     #[test]
-    fn ssh_wildcard_directory_path_gets_wildcard_prefix() {
-        // 通配主域：目录写法补全按证书库落盘命名带 _wildcard 前缀。
+    fn ssh_wildcard_directory_path_uses_bare_domain() {
+        // 通配主域：目录写法补全按去通配裸域名（与留空补全、{domain}
+        // 占位符同轨；证书库 certs/ssl/ 落盘的 _wildcard. 命名与部署侧脱钩）。
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "ssh",
             json!({ "credential_id": 1, "key_path": "/srv/ssl/" }),
         ));
         let config = &steps.last().expect("部署步骤应存在").input["config"];
-        assert_eq!(config["key_path"], "/srv/ssl/_wildcard.example.com.key");
+        assert_eq!(config["key_path"], "/srv/ssl/example.com.key");
     }
 
     #[test]
@@ -837,7 +855,7 @@ mod tests {
         ));
         let config = &step.input["config"];
 
-        assert_eq!(config["fullchain_path"], "certs/ssl/fullchain.cer");
+        assert_eq!(config["fullchain_path"], "certs/ssl/{domain}.fullchain.cer");
         // 非目录写法原样保留。
         assert_eq!(config["key_path"], "certs/ssl/key.pem");
     }
@@ -930,7 +948,8 @@ mod tests {
 
     #[test]
     fn wildcard_domain_is_stripped_for_the_placeholder() {
-        // 通配去通配：*.example.com → example.com（与 _wildcard 前缀语义不同）。
+        // 通配去通配：*.example.com → example.com（部署侧目录/留空补全与
+        // {domain} 占位符同取裸域；证书库落盘的 _wildcard. 命名与部署侧脱钩）。
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "ssh",
@@ -999,7 +1018,9 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_primary_domain_prefills_prefixed_names() {
+    fn wildcard_primary_domain_prefills_bare_names() {
+        // 通配主域：目录写法补全按去通配裸域名（local 与 s3/webdav 同轨；
+        // 证书库 certs/ssl/ 落盘的 _wildcard. 命名与部署侧脱钩）。
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "local",
@@ -1013,9 +1034,9 @@ mod tests {
         assert_eq!(
             steps[1].input["config"],
             json!({
-                "fullchain_path": "/tmp/t1/_wildcard.example.com.fullchain.cer",
-                "ca_path": "/tmp/t1/_wildcard.example.com.ca.cer",
-                "key_path": "/tmp/t1/_wildcard.example.com.key"
+                "fullchain_path": "/tmp/t1/example.com.fullchain.cer",
+                "ca_path": "/tmp/t1/example.com.ca.cer",
+                "key_path": "/tmp/t1/example.com.key"
             })
         );
     }
@@ -1029,7 +1050,7 @@ mod tests {
         ));
         assert_eq!(
             steps[1].input["config"]["key_filename"],
-            "my-keys/_wildcard.example.com.key"
+            "my-keys/example.com.key"
         );
 
         let steps = normalized_steps(deploy_steps(
@@ -1062,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn non_directory_values_keep_prefixed_names_untouched() {
+    fn non_directory_values_keep_bare_names_untouched() {
         let steps = normalized_steps(deploy_steps(
             Some(&["*.example.com"]),
             "local",
@@ -1078,12 +1099,46 @@ mod tests {
         );
         assert_eq!(
             steps[1].input["config"]["key_path"],
-            "/tmp/t1/_wildcard.example.com.key"
+            "/tmp/t1/example.com.key"
         );
     }
 
     #[test]
-    fn blank_values_and_non_directory_paths_are_left_alone() {
+    fn blank_local_paths_get_bare_domain_defaults() {
+        // 主域已知：local 的 fullchain/key 留空（空串/纯空白/null）补全为
+        // 去通配裸域名的真实文件名，与 ssh 同轨。ca_path 不补：缺失时执行
+        // 层按 fullchain 词干派生 `<stem>.ca.cer`，显式空白 = 跳过中间链。
+        let steps = normalized_steps(deploy_steps(
+            Some(&["*.example.com"]),
+            "local",
+            json!({
+                "fullchain_path": "",
+                "ca_path": "   ",
+                "key_path": null
+            }),
+        ));
+        let config = &steps.last().expect("部署步骤应存在").input["config"];
+        assert_eq!(config["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(config["ca_path"], "   ", "ca 留空保持跳过语义");
+        assert_eq!(config["key_path"], "example.com.key");
+    }
+
+    #[test]
+    fn blank_local_paths_fall_back_to_domain_placeholder() {
+        // 主域未知（无 cert.apply 步骤）：local 留空补全写 {domain} 占位符，
+        // 部署执行期按当次证书主域展开。
+        let step = normalized(deploy_step(
+            "local",
+            json!({ "fullchain_path": "", "key_path": null }),
+        ));
+        let config = &step.input["config"];
+        assert_eq!(config["fullchain_path"], "{domain}.fullchain.cer");
+        assert_eq!(config["key_path"], "{domain}.key");
+        assert!(!config.as_object().unwrap().contains_key("ca_path"));
+    }
+
+    #[test]
+    fn non_blank_local_paths_are_left_alone() {
         let step = normalized(deploy_step(
             "local",
             json!({

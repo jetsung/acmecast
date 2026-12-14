@@ -1995,9 +1995,9 @@ async fn deploy_directory_paths_round_trip_as_full_paths() {
     let found = json(response).await;
     let config = &found["data"]["steps"][1]["input"]["config"];
 
-    assert_eq!(config["fullchain_path"], "tmp/ssl/fullchain.cer");
-    assert_eq!(config["ca_path"], "tmp/ssl/ca.cer");
-    assert_eq!(config["key_path"], "tmp/ssl/key");
+    assert_eq!(config["fullchain_path"], "tmp/ssl/{domain}.fullchain.cer");
+    assert_eq!(config["ca_path"], "tmp/ssl/{domain}.ca.cer");
+    assert_eq!(config["key_path"], "tmp/ssl/{domain}.key");
 
     // S3/WebDAV 主域未知时目录写法原样保留（不落系统占位），部署时按主域展开。
     let body = serde_json::json!({

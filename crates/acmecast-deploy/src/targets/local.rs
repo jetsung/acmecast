@@ -23,12 +23,13 @@ pub struct LocalTarget;
 pub struct LocalInput {
     /// 完整证书链的写入路径。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.fullchain.cer`
-    /// 等（通配 `*.example.com` → `_wildcard.example.com.*`；无主域时回落
-    /// 静态名 `fullchain.cer`），未重保存的目录写法部署时同样兜底。相对
-    /// 文件名与「部署目录」拼接。支持 `{domain}` 占位符：取 `cert.apply`
-    /// 首个域名并**去除通配符**（`*.example.com` → `example.com`），保存时
-    /// 已可解析则固化、否则部署时按部署证书展开。
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.fullchain.cer`
+    /// 等（通配 `*.example.com` → `example.com.fullchain.cer`；无主域时回落
+    /// 静态名 `fullchain.cer`），整个留空（缺失/空串/纯空白）时同样自动补
+    /// 全；未重保存的目录写法部署时也兜底。相对文件名与「部署目录」拼接。
+    /// 支持 `{domain}` 占位符：取 `cert.apply` 首个域名并**去除通配符**
+    /// （`*.example.com` → `example.com`），保存时已可解析则固化、否则部署
+    /// 时按部署证书展开。
     pub fullchain_path: PathBuf,
     /// 中间链的写入路径。
     ///
@@ -40,9 +41,10 @@ pub struct LocalInput {
     pub ca_path: Option<PathBuf>,
     /// 私钥的写入路径。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.key` 等
-    /// （无主域时回落静态名 `key`），未重保存的目录写法部署时同样兜底。
-    /// 支持 `{domain}` 占位符，语义同 `fullchain_path`。
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.key` 等
+    /// （无主域时回落静态名 `key`），整个留空（缺失/空串/纯空白）时同样
+    /// 自动补全；未重保存的目录写法部署时也兜底。支持 `{domain}` 占位符，
+    /// 语义同 `fullchain_path`。
     pub key_path: PathBuf,
     /// 部署目录：三路径填**相对文件名**时与它拼接为绝对路径（衔接处恰好
     /// 一个 `/`）；留空时三路径直接写绝对路径。与 `ssh` 的 `deploy_dir`
@@ -180,23 +182,44 @@ fn derive_ca_path(fullchain_path: &Path) -> PathBuf {
     fullchain_path.with_file_name(name)
 }
 
-/// 补全本地路径字段的目录写法。
+/// 补全本地路径字段的目录写法，并对留空（缺失/null/空串/纯空白）的
+/// `fullchain_path` / `key_path` 补默认文件名。
 ///
-/// 仅以 `/` 结尾判定目录（不做 `is_dir()` 探测，与 SSH/S3/WebDAV 同口径）；
-/// 保存时由仓储层做同一补全，这里作为未重新保存的历史配置的执行期兜底。
-/// 主域前缀已知（部署时从证书材料解析）时补 `<prefix>.fullchain.cer` 等
-/// 带前缀文件名，未知时回落静态名。
-pub(crate) fn normalize_local_config(value: &mut Value, prefix: Option<&str>) {
+/// 与 SSH 同规则（仅 `/` 后缀判定目录，不做 `is_dir()` 探测），供保存时
+/// 归一化与执行期兜底共用。默认文件名统一按去通配裸域名派生（主域
+/// `*.example.com` → `example.com.fullchain.cer`，与 `{domain}` 占位符同
+/// 语义；证书库 `certs/ssl/` 落盘的 `_wildcard.` 前缀与部署侧脱钩），主域
+/// 未知时回落静态名。留空补全与保存层 `acmecast-store` 的
+/// `fill_blank_remote_path` 同口径；执行层是占位符展开前的最后一站，主域
+/// 未知时直接落静态名，不写 `{domain}` 占位符——字面占位符落盘到本地
+/// 文件系统没有意义。
+///
+/// `ca_path` 不在此补全：`None`（缺失）时执行层按 fullchain 词干派生
+/// `<stem>.ca.cer`（见 [`derive_ca_path`]），显式空串 = 跳过中间链写入，
+/// 补名会破坏这两条既有语义。
+pub(crate) fn normalize_local_config(value: &mut Value, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
-    let [fullchain_name, ca_name, key_name] = super::default_file_names(prefix);
+    let [fullchain_name, ca_name, key_name] = super::default_file_names(bare);
     for (field, default_name) in [
         ("fullchain_path", fullchain_name.as_str()),
         ("ca_path", ca_name.as_str()),
         ("key_path", key_name.as_str()),
     ] {
         super::fill_directory_field(object, field, default_name);
+    }
+    // 目录写法补全后再兜底「整个留空」的必写文件：缺失/null/空串/纯空白
+    // 写入默认文件名。留空补全按去通配裸域名（`*.example.com` →
+    // `example.com.fullchain.cer`），主域未知时落静态名。ca_path 留空/缺失
+    // = 派生或跳过，不在此列。
+    let bare_file =
+        |suffix: &str| bare.map_or_else(|| suffix.to_owned(), |bare| format!("{bare}.{suffix}"));
+    for (field, default_name) in [
+        ("fullchain_path", bare_file("fullchain.cer")),
+        ("key_path", bare_file("key")),
+    ] {
+        super::fill_blank_field(object, field, &default_name);
     }
 }
 
@@ -264,12 +287,13 @@ impl DeploymentTarget for LocalTarget {
         _credentials: &acmecast_access::CredentialStore<'_>,
         mode: DeployMode,
     ) -> Result<DeployOutcome> {
-        // 目录写法在保存时已归一化；这里再补一次，覆盖未重新保存的历史配置。
-        // 主域取本次部署的证书材料，与保存时按 `cert.apply` 主域补全同源。
+        // 目录写法与留空补全在保存时已归一化；这里再补一次，覆盖未重新
+        // 保存的历史配置。主域取本次部署的证书材料（去通配裸域名），与
+        // 保存时按 `cert.apply` 主域补全同轨。
         let mut normalized = input.clone();
         normalize_local_config(
             &mut normalized,
-            super::primary_domain_prefix(materials).as_deref(),
+            super::bare_primary_domain(materials).as_deref(),
         );
         // `{domain}` 占位符：按本次部署证书主域（去通配）展开；解析失败原样保留。
         let bare = super::bare_primary_domain(materials);
@@ -664,21 +688,52 @@ mod tests {
     }
 
     #[test]
-    fn a_known_primary_domain_prefills_prefixed_names() {
+    fn a_known_primary_domain_prefills_bare_names() {
+        // 目录写法补全按去通配裸域名（与 {domain} 占位符同轨；证书库落盘的
+        // _wildcard. 命名与部署侧脱钩）。
         let mut input = serde_json::json!({
             "fullchain_path": "/tmp/t1/",
             "ca_path": "/tmp/t1/",
             "key_path": "/tmp/t1/"
         });
 
-        normalize_local_config(&mut input, Some("_wildcard.example.com"));
+        normalize_local_config(&mut input, Some("example.com"));
 
-        assert_eq!(
-            input["fullchain_path"],
-            "/tmp/t1/_wildcard.example.com.fullchain.cer"
-        );
-        assert_eq!(input["ca_path"], "/tmp/t1/_wildcard.example.com.ca.cer");
-        assert_eq!(input["key_path"], "/tmp/t1/_wildcard.example.com.key");
+        assert_eq!(input["fullchain_path"], "/tmp/t1/example.com.fullchain.cer");
+        assert_eq!(input["ca_path"], "/tmp/t1/example.com.ca.cer");
+        assert_eq!(input["key_path"], "/tmp/t1/example.com.key");
+    }
+
+    /// 留空（缺失/null/空串/纯空白）的 fullchain/key 路径补默认文件名；
+    /// 主域未知时落静态名（不写 `{domain}` 占位符——字面占位符落盘到本地
+    /// 文件系统没有意义）。ca_path 留空 = 跳过中间链写入，不补全。
+    #[test]
+    fn blank_paths_get_default_names_and_blank_ca_stays_skipped() {
+        let mut input = serde_json::json!({
+            // fullchain 空串、ca 显式 null、key 缺失（第四形态纯空白由保存
+            // 层与集成测试覆盖，这里覆盖执行层直面的形态）。
+            "ca_path": serde_json::Value::Null,
+            "fullchain_path": ""
+        });
+
+        normalize_local_config(&mut input, None);
+
+        assert_eq!(input["fullchain_path"], "fullchain.cer");
+        assert_eq!(input["key_path"], "key");
+        // ca_path 留空不补全：留空 = 跳过 ca 文件写入。
+        assert!(input["ca_path"].is_null());
+
+        // 主域已知时按去通配裸域名补全（通配与目录写法同轨）。
+        let mut input = serde_json::json!({ "key_path": "  " });
+        normalize_local_config(&mut input, Some("example.com"));
+        assert_eq!(input["fullchain_path"], "example.com.fullchain.cer");
+        assert_eq!(input["key_path"], "example.com.key");
+
+        // 通配主域：目录写法与留空兜底都取裸域名，两条入口不再分轨。
+        let mut input = serde_json::json!({ "fullchain_path": "/tmp/t1/", "key_path": "" });
+        normalize_local_config(&mut input, Some("example.com"));
+        assert_eq!(input["fullchain_path"], "/tmp/t1/example.com.fullchain.cer");
+        assert_eq!(input["key_path"], "example.com.key");
     }
 
     #[test]

@@ -1147,11 +1147,11 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 
 其中 `<prefix>` = `domain_file_prefix(primary_domain)`（通配 `*.example.com` → `_wildcard.example.com`），与主存储共用同一函数（`acmecast_cert::domain_file_prefix`），拆链共用 `acmecast_cert::ca_pem_of`。
 
-**本次补充（部署侧对齐）：** 文件类部署目标（`local` / `ssh` / `s3` / `webdav`，`tencent-ssl` 除外）的默认产出 MUST 同样对齐上述 3 文件布局（`fullchain.cer` + `ca.cer` + `key`，不单独产出叶子 `cer`），`fullchain.cer` 为 `chain_pem` 原样，`ca.cer` 按 PEM 拆链规则生成。部署目标的 `ca.cer`/`fullchain.cer` 命名与主存储一致，且 `domain_file_prefix` 规则同步（`*.example.com` → `_wildcard.example.com`）。部署侧路径以 `/` 结尾视为目录文件夹时，补全后的默认文件名 MUST 同为 `<prefix>.fullchain.cer / <prefix>.ca.cer / <prefix>.key`（保存时 `cert.apply` 主域可解析则直接拼 `domain_file_prefix` 前缀，否则 `local/ssh` 回落固定名与 `S3/WebDAV` 回落 `{domain}` 占位——部署时展开），`tencent-ssl` 保持 2 文件（云 API 无路径）不变，不改变证书原有命名。
+**本次补充（部署侧对齐）：** 文件类部署目标（`local` / `ssh` / `s3` / `webdav`，`tencent-ssl` 除外）的默认产出 MUST 对齐 3 文件布局（`fullchain.cer` + `ca.cer` + `key`，不单独产出叶子 `cer`），`fullchain.cer` 为 `chain_pem` 原样，`ca.cer` 按 PEM 拆链规则生成。部署侧默认文件名按**去通配裸域**派生（`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致），不再沿用主存储的 `domain_file_prefix`（`_wildcard.` 前缀）——两侧命名有意脱钩，`certs/ssl/` 落盘不受影响。部署侧路径以 `/` 结尾视为目录文件夹时，补全后的默认文件名 MUST 同为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key`（保存时 `cert.apply` 主域可解析则直接拼裸域，否则 `local/ssh` 回落 `{domain}` 占位、`S3/WebDAV` 回落 `{domain}` 占位——部署时展开），`tencent-ssl` 保持 2 文件（云 API 无路径）不变，不改变证书原有命名。
 
-### 部署目录补全文件名同源（含文件夹模式带前缀）
+### 部署目录补全文件名按裸域（含文件夹模式）
 
-文件类部署目标（`local/ssh/s3/webdav`，`tencent-ssl` 除外）以 `/` 结尾的目录输入补全时，默认文件名 MUST 与 `certs/ssl/` 落盘命名同源：`<prefix>.fullchain.cer`、`<prefix>.ca.cer`、`<prefix>.key`（`<prefix>` = `domain_file_prefix(primary_domain)`，保存时同流水线 `cert.apply` 主域可解析则直接拼前缀，否则回落与部署时按主域展开），确保用户 `fullchain/key/ca` 三字段均填 `"data/certs/ssl/"` 或 `"/tmp/t1/"` 这类目录时按当前证书主域补全为带前缀的 3 文件。通配 `*.example.com` 时前缀为 `_wildcard.example.com`。
+文件类部署目标（`local/ssh/s3/webdav`，`tencent-ssl` 除外）以 `/` 结尾的目录输入补全时，默认文件名按**去通配裸域**派生：`<裸域>.fullchain.cer`、`<裸域>.ca.cer`、`<裸域>.key`（`<裸域>` = 去通配主域，`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致；保存时同流水线 `cert.apply` 主域可解析则直接拼裸域，否则回落与部署时按主域展开），确保用户 `fullchain/key/ca` 三字段均填 `"data/certs/ssl/"` 或 `"/tmp/t1/"` 这类目录时按当前证书主域补全为 3 文件。主存储 `certs/ssl/` 落盘仍用 `domain_file_prefix` 的 `_wildcard.` 前缀，部署侧与其脱钩。
 
 ### 腾讯云 2 文件语义（对比声明）
 
@@ -1168,7 +1168,9 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 | `s3` | `fullchain_filename` / `ca_filename` | `cert_filename` | `ca_filename` ← `<prefix>.ca.cer` |
 | `webdav` | `fullchain_path` / `ca_path` | `cert_path` | `ca_path` ← `<prefix>.ca.cer` |
 
-### 流水线保存时目录补全与持久化（含文件夹模式带前缀）
+### 流水线保存时目录补全与持久化（含文件夹模式）
+
+#### 补全规则（保存时按主域裸域）
 
 文件类目标（`local / ssh / s3 / webdav`，`tencent-ssl` 除外）的路径/文件名字段以 `/` 结尾视为目录文件夹，文件夹模式下 `fullchain / ca / key` 三字段分别独立补全。`PipelineRepository::save` MUST 在校验与入库前对 `cert.deploy` 步骤的 `config` 做补全，并以补全后的值持久化（前端回显即为部署实际使用的路径），`tencent-ssl` 分支 MUST 跳过（无路径字段）。
 
@@ -1178,27 +1180,27 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 
 #### 补全规则（保存时按主域前缀）
 
-补全时优先取同流水线 `cert.apply` 步骤的 `domains[0]` 或关联证书主域，经 `domain_file_prefix` 派生 `<prefix>`（通配 `*.example.com` → `_wildcard.example.com`）：
+补全时优先取同流水线 `cert.apply` 步骤的 `domains[0]` 或关联证书主域，**去通配取裸域**（`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致）：
 
 | 目标 | 目录字段 | 主域可解析 | 主域缺失 |
 |---|---|---|---|
-| `local` / `ssh` | `fullchain_path`（含旧别名 `cert_path`）→ `<目录><prefix>.fullchain.cer`，`ca_path` → `<目录><prefix>.ca.cer`，`key_path` → `<目录><prefix>.key` | 直接拼带前缀文件名并入库，如 `*.example.com` + `/tmp/t1/` → `/tmp/t1/_wildcard.example.com.fullchain.cer` 等 | 回落固定名 `fullchain.cer / ca.cer / key`，如 `/tmp/t1/` → `/tmp/t1/fullchain.cer` |
-| `s3` | `prefix` 归一化为 `<prefix>/`；`fullchain_filename`/`cert_filename` → `<目录><prefix>.fullchain.cer`，`ca_filename` → `<目录><prefix>.ca.cer`，`key_filename` → `<目录><prefix>.key` | 同上直接拼前缀，如 `example.com` + `certs/` → `certs/example.com.fullchain.cer` | 回落 `{domain}` 占位模板 `"<目录>{domain}.fullchain.cer"` 等，部署时按 `domain_file_prefix(primary_domain)` 展开 |
-| `webdav` | `base_path` 归一化为 `<base>/`；`fullchain_path`/`cert_path` → `<目录><prefix>.fullchain.cer`，`ca_path` → `<目录><prefix>.ca.cer`，`key_path` → `<目录><prefix>.key` | 同上 | 回落 `{domain}` 占位，部署时展开 |
+| `local` / `ssh` | `fullchain_path`（含旧别名 `cert_path`）→ `<目录><裸域>.fullchain.cer`，`ca_path` → `<目录><裸域>.ca.cer`，`key_path` → `<目录><裸域>.key` | 直接拼裸域文件名并入库，如 `*.example.com` + `/tmp/t1/` → `/tmp/t1/example.com.fullchain.cer` 等 | 回落 `{domain}` 占位模板 `"<目录>{domain}.fullchain.cer"` 等，部署时按当次证书主域展开 |
+| `s3` | `prefix` 归一化为 `<prefix>/`；`fullchain_filename`/`cert_filename` → `<目录><裸域>.fullchain.cer`，`ca_filename` → `<目录><裸域>.ca.cer`，`key_filename` → `<目录><裸域>.key` | 同上直接拼裸域，如 `example.com` + `certs/` → `certs/example.com.fullchain.cer` | 目录写法原样保留（不落 `{domain}` 占位），部署时按部署证书主域展开 |
+| `webdav` | `base_path` 归一化为 `<base>/`；`fullchain_path`/`cert_path` → `<目录><裸域>.fullchain.cer`，`ca_path` → `<目录><裸域>.ca.cer`，`key_path` → `<目录><裸域>.key` | 同上 | 同 s3：目录原样保留，部署时展开 |
 
-文件夹模式三字段均支持：通配 `*.example.com` 时 `fullchain_path="/tmp/t1/"`、`key_path="/tmp/t1/"`、`ca_path="/tmp/t1/"` 分别补为 `/tmp/t1/_wildcard.example.com.fullchain.cer` / `.ca.cer` / `.key`；相对路径 `certs/ssl/` 同样以 `/` 结尾触发补全。
+文件夹模式三字段均支持：通配 `*.example.com` 时 `fullchain_path="/tmp/t1/"`、`key_path="/tmp/t1/"`、`ca_path="/tmp/t1/"` 分别补为 `/tmp/t1/example.com.fullchain.cer` / `.ca.cer` / `.key`；相对路径 `certs/ssl/` 同样以 `/` 结尾触发补全。`local` 的 `fullchain_path`/`key_path` 留空（缺失/空串/纯空白/null）同规则补全（与目录写法同轨），`ca_path` 留空保持既有语义不补。
 
 #### 校验与持久化时序
 
 `PipelineRepository::save` MUST 先执行目录补全归一化，再执行后续校验与持久化；补全后的完整路径参与必填等校验并写入 `pipeline_step.input`。`tencent-ssl` 目标的 `config` 含路径键时不触发补全，原样入库。
 
-#### 执行期兜底与文件名前缀不变
+#### 执行期兜底
 
-部署执行期若路径仍以 `/` 结尾（历史存量未重保存），MUST 按 `domain_file_prefix(primary_domain)` 动态补全为 `<prefix>.fullchain.cer / <prefix>.ca.cer / <prefix>.key`，文件名 MUST 与 `certs/ssl/` 落盘命名同源。`S3`/`WebDAV` 的 `ca` 内容为空（单张链）时跳过对应 PUT，但 `DeployOutcome.paths` 仍列出 3 个预期键。
+部署执行期若路径仍以 `/` 结尾（历史存量未重保存），MUST 按**去通配裸域**动态补全为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key`（与保存层补全同轨；`local`/`ssh` 留空路径在主域未知时落静态名 `fullchain.cer` / `key`，不写 `{domain}` 字面占位）。`S3`/`WebDAV` 的 `ca` 内容为空（单张链）时跳过对应 PUT，但 `DeployOutcome.paths` 仍列出 3 个预期键。
 
 #### 前端说明
 
-`GET /api/tasks/cert.deploy/schema` 的 `x-target-schemas` 与前端表单提示 MUST 说明：`fullchain/ca/key` 路径以 `/` 结尾视为目录文件夹模式，保存时按当前证书主域自动补全为 `<prefix>.fullchain.cer` 等带前缀文件名（通配 `*.example.com` → `_wildcard.example.com.*`，`tencent-ssl` 不参与）。
+`GET /api/tasks/cert.deploy/schema` 的 `x-target-schemas` 与前端表单提示 MUST 说明：`fullchain/ca/key` 路径以 `/` 结尾视为目录文件夹模式，保存时按当前证书主域自动补全为 `<裸域>.fullchain.cer` 等带前缀文件名（通配 `*.example.com` → `example.com.*`，`tencent-ssl` 不参与）。
 
 ### local 三文件路径、权限与目录/留空语义
 
@@ -1251,19 +1253,19 @@ ORDER BY (archived_at IS NULL) DESC,  -- 活跃 (1) 排前，已归档 (0) 排�
 
 ### S3 部署目标
 
-`s3` 将证书材料以对象形式写入 S3 兼容存储。写入对象由 3 文件派生：默认对象键为 `<prefix>.fullchain.cer / <prefix>.ca.cer / <prefix>.key`（`<prefix>` = `domain_file_prefix(primary_domain)`，通配 `_wildcard`），不单独产生叶子 `cer`。输入字段：`credential_id`（必填，`deploy.s3` 凭据）、`prefix`（可选，对象键前缀）、`cert_filename`/`fullchain_filename`/`ca_filename`/`key_filename` 模板（可选，`cert_filename` 视为 `fullchain_filename` 别名）、`force_path_style`/`insecure_skip_verify`/`force` 均可选。凭据中取 `access_key`/`secret_key`（可选 `session_token`），流水线 input 不存明文。
+`s3` 将证书材料以对象形式写入 S3 兼容存储。写入对象由 3 文件派生：默认对象键为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key`（`<裸域>` = 去通配主域，`*.example.com` → `example.com`，与 `{domain}` 占位符语义一致），不单独产生叶子 `cer`。输入字段：`credential_id`（必填，`deploy.s3` 凭据）、`prefix`（可选，对象键前缀）、`cert_filename`/`fullchain_filename`/`ca_filename`/`key_filename` 模板（可选，`cert_filename` 视为 `fullchain_filename` 别名）、`force_path_style`/`insecure_skip_verify`/`force` 均可选。凭据中取 `access_key`/`secret_key`（可选 `session_token`），流水线 input 不存明文。
 
-- 未自定义模板时对象键按主域派生 `fullchain.cer / ca.cer / key`，后缀对齐主存储，不产生旧 `cert.pem / key.pem`，亦不单独产生叶子 `cer`；自定义模板的 `{domain}` 占位替换为新 `prefix`。
-- `prefix` 归一化：去空白与首尾 `/` 后为空则 `""`，否则补 `/` 后缀（如 `acme` → `acme/`）；对象键为 `<prefix>{domain}.fullchain.cer` 等拼接结果。
-- 目录输入保存时按主域前缀补全：`cert_filename / fullchain_filename / ca_filename / key_filename` 以 `/` 结尾视为目录，保存时按同流水线 `cert.apply` 主域经 `domain_file_prefix` 补全为 `"<目录><prefix>.fullchain.cer"` 等并持久化，主域缺失时回落 `"<目录>{domain}.fullchain.cer"` 占位、部署时展开；`ca.cer` 为空（单张链）时跳过 PUT 但 `paths` 仍列出。
+- 未自定义模板时对象键按主域裸域派生 `fullchain.cer / ca.cer / key`，后缀对齐主存储，不产生旧 `cert.pem / key.pem`，亦不单独产生叶子 `cer`；自定义模板的 `{domain}` 占位替换为裸域。
+- `prefix` 归一化：去空白与首尾 `/` 后为空则 `""`，否则补 `/` 后缀（如 `acme` → `acme/`）；对象键为 `<prefix><裸域>.fullchain.cer` 等拼接结果。
+- 目录输入保存时按主域裸域补全：`cert_filename / fullchain_filename / ca_filename / key_filename` 以 `/` 结尾视为目录，保存时按同流水线 `cert.apply` 主域（去通配裸域）补全为 `"<目录><裸域>.fullchain.cer"` 等并持久化，主域缺失时目录写法原样保留（不落 `{domain}` 占位）、部署时展开；`ca.cer` 为空（单张链）时跳过 PUT 但 `paths` 仍列出。
 - 存量仅含 `cert_filename` 的配置视为 `fullchain_filename` 别名，`ca.cer` 按默认派生。
 
 ### WebDAV 部署目标
 
-`webdav` 将证书材料写入 WebDAV，默认路径为 `<prefix>.fullchain.cer / <prefix>.ca.cer / <prefix>.key` 3 文件（通配 `_wildcard`）。输入字段：`credential_id`（必填，`deploy.webdav` 凭据）、`base_path`（可选）、`cert_path`/`fullchain_path`/`ca_path`/`key_path` 模板（可选，`cert_path` 视为 `fullchain_path` 别名）、`insecure_skip_verify`/`force` 均可选。`ca.cer` 按拆链规则生成。
+`webdav` 将证书材料写入 WebDAV，默认路径为 `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key` 3 文件（`<裸域>` = 去通配主域，与 `{domain}` 占位符语义一致）。输入字段：`credential_id`（必填，`deploy.webdav` 凭据）、`base_path`（可选）、`cert_path`/`fullchain_path`/`ca_path`/`key_path` 模板（可选，`cert_path` 视为 `fullchain_path` 别名）、`insecure_skip_verify`/`force` 均可选。`ca.cer` 按拆链规则生成。
 
 - `base_path` 归一化同 `prefix`（空则 `""`，否则 `<base>/`）。
-- 路径/模板字段以 `/` 结尾视为目录：保存时 MUST 按同流水线 `cert.apply` 主域补全为目录 + `<prefix>.fullchain.cer / <prefix>.ca.cer / <prefix>.key` 并持久化，主域缺失时回落 `{domain}` 占位、部署时展开；`ca_path` 目录同样触发补全。
+- 路径/模板字段以 `/` 结尾视为目录：保存时 MUST 按同流水线 `cert.apply` 主域（去通配裸域）补全为目录 + `<裸域>.fullchain.cer / <裸域>.ca.cer / <裸域>.key` 并持久化，主域缺失时目录写法原样保留（不落 `{domain}` 占位）、部署时展开；`ca_path` 目录同样触发补全。
 
 ### 路径拼接单斜杠归一化
 
@@ -1293,12 +1295,12 @@ S3 与 WebDAV 的部署上传（S3 `PutObject`、WebDAV `MKCOL`/`PUT`）MUST 受
 
 ### 取值语义：去通配裸域名
 
-`{domain}` 取同流水线 `cert.apply` 步骤 `domains` 的**第一个域名并去除通配符**：`*.example.com` → `example.com`，普通域名原样，裸 `*` 视为无值。该语义在全部目标间统一，与系统目录补全使用的 `domain_file_prefix`（通配 → `_wildcard.example.com`，用于对象键与证书库落盘的同源命名）**不同**：
+`{domain}` 取同流水线 `cert.apply` 步骤 `domains` 的**第一个域名并去除通配符**：`*.example.com` → `example.com`，普通域名原样，裸 `*` 视为无值。该语义在全部目标间统一：目录写法补全、留空补全与目录补全默认名均使用同一去通配裸域；`domain_file_prefix`（通配 → `_wildcard.example.com`）仅用于证书库 `certs/ssl/` 落盘命名，与部署侧脱钩。
 
-| 部署证书主域 | `{domain}` 展开 | 目录补全默认名（系统生成） |
+| 部署证书主域 | `{domain}` 展开 | 目录/留空补全默认名（系统生成） |
 |---|---|---|
 | `sub.example.com` | `sub.example.com` | `sub.example.com.fullchain.cer` |
-| `*.example.com` | `example.com` | `_wildcard.example.com.fullchain.cer` |
+| `*.example.com` | `example.com` | `example.com.fullchain.cer` |
 
 需要通配形态的用户模板可写 `_wildcard.{domain}` 组合表达。`{domain}` 只由用户显式写入——系统不会自动产生含占位符的路径。
 
@@ -1320,8 +1322,8 @@ S3 与 WebDAV 的部署上传（S3 `PutObject`、WebDAV `MKCOL`/`PUT`）MUST 受
 
 ### S3/WebDAV 的语义变化（BREAKING）
 
-- 用户显式模板中的 `{domain}` 从「`_wildcard.` 前缀版」改为「去通配裸域版」（如需通配形态写 `_wildcard.{domain}`）。
-- 主域未知时保存目录写法（如 `certs/`）**不再产生系统 `{domain}` 占位**（如 `certs/{domain}.fullchain.cer`）：目录原样入库，部署执行期按材料主域补全默认文件名——展开结果与原行为一致（`_wildcard` 同源命名），仅入库形态变化。
+- 用户显式模板中的 `{domain}` 为「去通配裸域版」（如需通配形态写 `_wildcard.{domain}`）。
+- 主域未知时保存目录写法（如 `certs/`）**不产生系统 `{domain}` 占位**（如 `certs/{domain}.fullchain.cer`）：S3/WebDAV 目录原样入库，部署执行期按材料主域补全默认文件名（裸域命名）；`local`/`ssh` 目录写法回落 `{domain}` 占位模板。
 
 ### 示例
 
@@ -1341,7 +1343,7 @@ S3 与 WebDAV 的部署上传（S3 `PutObject`、WebDAV `MKCOL`/`PUT`）MUST 受
 
 ## 部署目录补全的执行可靠性与日志增强
 
-承接上节目录补全，`cert.deploy` 在执行期的可靠性与可观测性按本节增强，覆盖 SSH 写入可见性、逐行路径日志、指纹收敛，与目录补全的持久化/兜底同源（`domain_file_prefix`，通配 `*.example.com` → `_wildcard.example.com`）。
+承接上节目录补全，`cert.deploy` 在执行期的可靠性与可观测性按本节增强，覆盖 SSH 写入可见性、逐行路径日志、指纹收敛；目录补全的持久化/兜底按去通配裸域派生（`*.example.com` → `example.com`，与 `{domain}` 占位符同语义）。
 
 ### SSH 远端写入失败必须可见
 

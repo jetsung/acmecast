@@ -710,12 +710,14 @@ async fn deploy_directory_paths_are_filled_before_persisting() {
         .expect("应能保存");
 
     let found = repo.find(id).await.unwrap().unwrap();
+    // 主域未知：local 目录写法回落 `{domain}` 占位模板入库（部署执行期按
+    // 部署证书主域展开）。
     assert_eq!(
         found.steps[1].input["config"],
         serde_json::json!({
-            "fullchain_path": "/data/certs/ssl/fullchain.cer",
-            "ca_path": "/data/certs/ssl/ca.cer",
-            "key_path": "/data/certs/ssl/key"
+            "fullchain_path": "/data/certs/ssl/{domain}.fullchain.cer",
+            "ca_path": "/data/certs/ssl/{domain}.ca.cer",
+            "key_path": "/data/certs/ssl/{domain}.key"
         }),
         "本地目录应补全后入库"
     );

@@ -112,8 +112,8 @@ pub struct SshInput {
     pub auth: Option<SshAuth>,
     /// 远程的完整证书链路径。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.fullchain.cer`
-    /// 等（通配 `*.example.com` → `_wildcard.example.com.*`；无主域时回落
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.fullchain.cer`
+    /// 等（通配 `*.example.com` → `example.com.fullchain.cer`；无主域时回落
     /// 静态名 `fullchain.cer`），未重保存的目录写法部署时同样兜底。留空
     /// 时保存层按去通配裸域名补全（`*.example.com` → `example.com.fullchain.cer`）。
     /// 相对文件名与「部署目录」拼接。支持 `{domain}` 占位符：取 `cert.apply`
@@ -123,14 +123,14 @@ pub struct SshInput {
     pub fullchain_path: Option<String>,
     /// 远程的中间链路径；留空（或缺省）时跳过 ca 文件写入。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.ca.cer` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.ca.cer` 等
     /// （无主域时回落静态名 `ca.cer`）；留空时保存层按去通配裸域名补全。
     /// 支持 `{domain}` 占位符，语义同 `fullchain_path`。
     #[serde(default)]
     pub ca_path: Option<String>,
     /// 远程的私钥路径。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.key` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.key` 等
     /// （无主域时回落静态名 `key`）；留空时保存层按去通配裸域名补全。
     /// 支持 `{domain}` 占位符，语义同 `fullchain_path`。
     #[serde(default)]
@@ -390,21 +390,22 @@ pub fn resolve_input(
 /// `fullchain_path` / `key_path` 补默认文件名。
 ///
 /// 与 `local` 同规则（仅 `/` 后缀，不探测远端目录），供保存时归一化与
-/// 执行期兜底共用。目录写法主域前缀已知（部署时从证书材料解析）时补
-/// `<prefix>.fullchain.cer` 等带前缀文件名（与证书库落盘同源），未知时
-/// 回落静态名；「整个留空」的兜底按去通配裸域名生成 `<bare>.fullchain.cer`
-/// 等。留空补全与保存层 `acmecast-store` 的 `fill_blank_remote_path`
+/// 执行期兜底共用。目录写法与「整个留空」的兜底统一按去通配裸域名生成
+/// `<bare>.fullchain.cer` 等（主域 `*.example.com` →
+/// `example.com.fullchain.cer`，与 `{domain}` 占位符同语义；证书库
+/// `certs/ssl/` 落盘的 `_wildcard.` 前缀与部署侧脱钩），主域未知时回落
+/// 静态名。留空补全与保存层 `acmecast-store` 的 `fill_blank_remote_path`
 /// 同口径；执行层是占位符展开前的最后一站，主域未知时直接落静态名，
 /// 不写 `{domain}` 占位符——字面占位符落盘到远端文件系统没有意义。
 ///
-/// `ca_path` 不在此补全：留空表示「跳过中间链写入」是既有语义（见
+/// `ca_path` 不在此留空补全：留空表示「跳过中间链写入」是既有语义（见
 /// [`SshInput`] 的字段文档），保存层已对库内数据补全默认名，这里保留
 /// 跳过语义，向后兼容绕过保存层的 API 直调。
-pub(crate) fn normalize_ssh_config(value: &mut Value, prefix: Option<&str>, bare: Option<&str>) {
+pub(crate) fn normalize_ssh_config(value: &mut Value, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
-    let [fullchain_name, ca_name, key_name] = super::default_file_names(prefix);
+    let [fullchain_name, ca_name, key_name] = super::default_file_names(bare);
     for (field, default_name) in [
         ("fullchain_path", fullchain_name.as_str()),
         ("ca_path", ca_name.as_str()),
@@ -590,14 +591,12 @@ impl DeploymentTarget for SshTarget {
         credentials: &CredentialStore<'_>,
         mode: DeployMode,
     ) -> Result<DeployOutcome> {
-        // 目录写法在保存时已归一化；这里再补一次，覆盖未重新保存的历史配置。
-        // 主域取本次部署的证书材料，与保存时按 `cert.apply` 主域补全同源。
-        // 目录写法沿用证书库落盘的 `_wildcard.` 前缀；「整个留空」的兜底
-        // 按去通配裸域名（与 `{domain}` 占位符语义一致）。
+        // 目录写法与留空补全在保存时已归一化；这里再补一次，覆盖未重新
+        // 保存的历史配置。主域取本次部署的证书材料（去通配裸域名），目录
+        // 写法与留空兜底同轨（与 `{domain}` 占位符语义一致）。
         let mut normalized = input.clone();
         normalize_ssh_config(
             &mut normalized,
-            super::primary_domain_prefix(materials).as_deref(),
             super::bare_primary_domain(materials).as_deref(),
         );
         // `{domain}` 占位符：按本次部署证书主域（去通配）展开；解析失败原样保留。
@@ -1502,7 +1501,7 @@ mod tests {
             "key_path": "/srv/ssl/"
         });
 
-        normalize_ssh_config(&mut input, None, None);
+        normalize_ssh_config(&mut input, None);
 
         assert_eq!(input["fullchain_path"], "/srv/ssl/fullchain.cer");
         assert_eq!(input["ca_path"], "/srv/ssl/ca.cer");
@@ -1510,25 +1509,23 @@ mod tests {
     }
 
     #[test]
-    fn a_known_primary_domain_prefills_prefixed_names() {
+    fn a_known_primary_domain_prefills_bare_names() {
+        // 目录写法补全按去通配裸域名（与留空兜底、{domain} 占位符同轨；
+        // 证书库落盘的 _wildcard. 命名与部署侧脱钩）。
         let mut input = serde_json::json!({
             "fullchain_path": "/srv/ssl/",
             "ca_path": "/tmp/t1/",
             "key_path": "/srv/ssl/"
         });
 
-        normalize_ssh_config(
-            &mut input,
-            Some("_wildcard.example.com"),
-            Some("example.com"),
-        );
+        normalize_ssh_config(&mut input, Some("example.com"));
 
         assert_eq!(
             input["fullchain_path"],
-            "/srv/ssl/_wildcard.example.com.fullchain.cer"
+            "/srv/ssl/example.com.fullchain.cer"
         );
-        assert_eq!(input["ca_path"], "/tmp/t1/_wildcard.example.com.ca.cer");
-        assert_eq!(input["key_path"], "/srv/ssl/_wildcard.example.com.key");
+        assert_eq!(input["ca_path"], "/tmp/t1/example.com.ca.cer");
+        assert_eq!(input["key_path"], "/srv/ssl/example.com.key");
     }
 
     /// 留空（缺失/null/空串/纯空白）的 fullchain/key 路径补默认文件名；
@@ -1544,7 +1541,7 @@ mod tests {
             "key_path": ""
         });
 
-        normalize_ssh_config(&mut input, None, None);
+        normalize_ssh_config(&mut input, None);
 
         assert_eq!(input["fullchain_path"], "fullchain.cer");
         assert_eq!(input["key_path"], "key");
@@ -1553,21 +1550,17 @@ mod tests {
 
         // 主域已知时按去通配裸域名补全（与 {domain} 占位符语义一致）。
         let mut input = serde_json::json!({ "key_path": "  " });
-        normalize_ssh_config(&mut input, Some("example.com"), Some("example.com"));
+        normalize_ssh_config(&mut input, Some("example.com"));
         assert_eq!(input["fullchain_path"], "example.com.fullchain.cer");
         assert_eq!(input["key_path"], "example.com.key");
 
-        // 通配主域：目录写法带 _wildcard 前缀（与证书库落盘同源），留空
-        // 兜底取裸域名——两条命名分轨互不影响。
+        // 通配主域：目录写法与留空兜底都取裸域名，两条入口同轨（证书库
+        // 落盘的 _wildcard. 命名与部署侧脱钩）。
         let mut input = serde_json::json!({ "fullchain_path": "/srv/ssl/", "key_path": "" });
-        normalize_ssh_config(
-            &mut input,
-            Some("_wildcard.example.com"),
-            Some("example.com"),
-        );
+        normalize_ssh_config(&mut input, Some("example.com"));
         assert_eq!(
             input["fullchain_path"],
-            "/srv/ssl/_wildcard.example.com.fullchain.cer"
+            "/srv/ssl/example.com.fullchain.cer"
         );
         assert_eq!(input["key_path"], "example.com.key");
     }
@@ -1581,7 +1574,7 @@ mod tests {
             "key_path": "custom.key"
         });
 
-        normalize_ssh_config(&mut input, None, None);
+        normalize_ssh_config(&mut input, None);
 
         assert_eq!(input["fullchain_path"], "/srv/ssl/custom.crt");
         assert_eq!(input["key_path"], "custom.key");
@@ -1597,7 +1590,7 @@ mod tests {
             "ca_path": "/srv/ssl/",
             "key_path": "/srv/ssl/"
         });
-        normalize_ssh_config(&mut raw, None, None);
+        normalize_ssh_config(&mut raw, None);
         let input: SshInput = parse_input(&raw).unwrap();
         let config = resolve_input(&input, None, None, None).unwrap();
         let files = ssh_files(
@@ -2022,7 +2015,7 @@ mod tests {
     }
 
     #[test]
-    fn a_joined_directory_path_still_gets_the_wildcard_fallback() {
+    fn a_joined_directory_path_still_gets_the_bare_domain_fallback() {
         // deploy_dir + 相对目录文件名：拼接后以 `/` 结尾仍触发按主域的
         // 目录兜底（`resolve_remote_path` 在写入清单展开时生效）。
         let input: SshInput = serde_json::from_value(serde_json::json!({
@@ -2035,13 +2028,11 @@ mod tests {
         let config = resolve_input(&input, Some(&profile()), None, None).expect("合并应成功");
         assert_eq!(config.fullchain_path, "/srv/acme/ssl/sub/");
 
-        // 兜底展开：目录形态 + 通配主域 → `_wildcard.example.com.fullchain.cer`。
+        // 兜底展开：目录形态 + 通配主域 → `example.com.fullchain.cer`
+        // （去通配裸域，与保存层补全同轨）。
         assert_eq!(
-            resolve_remote_path(
-                &config.fullchain_path,
-                "_wildcard.example.com.fullchain.cer"
-            ),
-            "/srv/acme/ssl/sub/_wildcard.example.com.fullchain.cer"
+            resolve_remote_path(&config.fullchain_path, "example.com.fullchain.cer"),
+            "/srv/acme/ssl/sub/example.com.fullchain.cer"
         );
     }
 

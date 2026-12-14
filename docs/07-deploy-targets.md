@@ -11,15 +11,24 @@
 - **重载失败**：非 0 退出码视为失败（错误携带命令、退出码与合并输出），
   此时文件已写好。
 - **文件类目标默认 3 文件**：`local` / `ssh` / `s3` / `webdav` 默认产出
-  `<prefix>.fullchain.cer`（完整链原样）、`<prefix>.ca.cer`（中间链，链仅
-  单张时为空文件）与 `<prefix>.key`（私钥），与主存储 `certs/ssl/` 的三文件
-  布局一致；不再单独产出叶子 `<prefix>.cer`（需叶子时从 fullchain 拆首块）。
-  存量字段 `cert_path` / `cert_filename` 视为 fullchain 的别名继续生效。
+  `<裸域>.fullchain.cer`（完整链原样）、`<裸域>.ca.cer`（中间链，链仅
+  单张时为空文件）与 `<裸域>.key`（私钥），三文件布局与主存储
+  `certs/ssl/` 一致，但命名按**去通配裸域**派生（`*.example.com` →
+  `example.com`，与 `{domain}` 占位符语义一致），与主存储落盘的
+  `_wildcard.` 前缀有意脱钩；不再单独产出叶子 `cer`（需叶子时从
+  fullchain 拆首块）。存量字段 `cert_path` / `cert_filename` 视为
+  fullchain 的别名继续生效。
 - **目录写法**：文件类目标的路径/文件名字段以 `/` 结尾视为目录。保存流水线时
-  自动补全为 `<目录>fullchain.cer` / `<目录>ca.cer` / `<目录>key`
-  （S3/WebDAV 为 `<目录>{domain}.fullchain.cer` 等占位模板，部署时按主域
-  展开），补全结果写回流水线、表单回显即为真实生效路径；未重新保存的历史
-  配置在部署期按同一规则兜底。补全不做文件系统探测，非 `/` 结尾的值原样保留。
+  自动补全为 `<目录><裸域>.fullchain.cer` / `<目录><裸域>.ca.cer` /
+  `<目录><裸域>.key`（`local`/`ssh` 主域未知时回落 `<目录>{domain}.*`
+  占位模板；S3/WebDAV 主域未知时目录原样保留），补全结果写回流水线、表单
+  回显即为真实生效路径；未重新保存的历史配置在部署期按同一规则兜底。补全
+  不做文件系统探测，非 `/` 结尾的值原样保留。
+- **留空补全**：`local` 与 `ssh` 的 `fullchain_path` / `key_path` 整个留空
+  （缺失/空串/纯空白）时，保存流水线按本次证书主域的去通配裸域名补全默认
+  文件名（与目录写法同轨）；主域未知时写 `{domain}.*` 占位符，部署时展开。
+  `ca_path` 留空不补全：缺失时执行层按 fullchain 词干派生 `<stem>.ca.cer`，
+  显式空串 = 跳过中间链写入。S3/WebDAV 模板字段未填时执行期按主域派生默认键。
 - **腾讯云 `tencent-ssl` 仅需 2 材料**：云端 API 上传 `CertificatePublicKey`
   （= fullchain 链 PEM）与 `CertificatePrivateKey`（= 私钥），不产生也不要求
   `ca.cer` 文件——与文件类目标的 3 文件语义显式区分。
@@ -39,8 +48,9 @@
 
 细节：
 
-- **目录写法**：三个路径以 `/` 结尾时保存即补全为 `fullchain.cer` / `ca.cer` /
-  `key`；已存在的目录（即使没写 `/`）在部署期同样按目录处理。
+- **目录写法**：三个路径以 `/` 结尾时保存即补全为 `<裸域>.fullchain.cer` /
+  `<裸域>.ca.cer` / `<裸域>.key`（主域未知时回落 `{domain}.*` 占位）；
+  已存在的目录（即使没写 `/`）在部署期同样按目录处理。
 - 权限在**创建时**用 `OpenOptions::mode` 设定，不留「先落盘后 chmod」的
   umask 窗口；写后再 `set_mode` 一次覆盖历史改动。
 - 临时文件与目标同目录（保证 `rename` 原子性），失败时自动清理。
@@ -68,7 +78,8 @@
 细节：
 
 - **目录写法**：`fullchain_path` / `ca_path` / `key_path` 以 `/` 结尾时保存
-  即补全为 `fullchain.cer` / `ca.cer` / `key`；远端目录无法本地探测，只认 `/`
+  即补全为 `<裸域>.fullchain.cer` / `<裸域>.ca.cer` / `<裸域>.key`
+  （主域未知时回落 `{domain}.*` 占位）；远端目录无法本地探测，只认 `/`
   后缀。
 - **留空自动补全**：保存流水线时，`fullchain_path` / `ca_path` / `key_path`
   整个留空（缺失/空串/纯空白）会按本次证书主域的**去通配裸域名**补全默认

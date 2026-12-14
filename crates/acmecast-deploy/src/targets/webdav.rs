@@ -25,23 +25,23 @@ pub struct WebdavInput {
     /// 结尾。支持 `{domain}` 占位符（去通配裸域，同模板字段语义）。
     #[serde(default)]
     pub base_path: Option<String>,
-    /// 完整证书链路径模板；可选，含 `{domain}`，未填时按主域派生 `<主域>.fullchain.cer`。
+    /// 完整证书链路径模板；可选，含 `{domain}`，未填时按主域派生 `<裸域>.fullchain.cer`。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.fullchain.cer`
-    /// 等（通配 `*.example.com` → `_wildcard.example.com.*`；无主域时目录
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.fullchain.cer`
+    /// 等（通配 `*.example.com` → `example.com.fullchain.cer`；无主域时目录
     /// 原样保留，部署时按部署证书主域展开）。`{domain}` 占位符取 `cert.apply`
     /// 首个域名并**去除通配符**（`*.example.com` → `example.com`）。
     #[serde(default)]
     pub fullchain_path: Option<String>,
-    /// 中间链路径模板；可选，含 `{domain}`，未填时按主域派生 `<主域>.ca.cer`。
+    /// 中间链路径模板；可选，含 `{domain}`，未填时按主域派生 `<裸域>.ca.cer`。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.ca.cer` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.ca.cer` 等
     /// （无主域时目录原样保留，部署时按部署证书主域展开）。
     #[serde(default)]
     pub ca_path: Option<String>,
-    /// 私钥路径模板；可选，含 `{domain}`，未填时按主域派生 `<主域>.key`。
+    /// 私钥路径模板；可选，含 `{domain}`，未填时按主域派生 `<裸域>.key`。
     ///
-    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<prefix>.key` 等
+    /// 以 `/` 结尾视为目录，保存时按当前证书主域补为 `<裸域>.key` 等
     /// （无主域时目录原样保留，部署时按部署证书主域展开）。
     #[serde(default)]
     pub key_path: Option<String>,
@@ -62,34 +62,35 @@ fn normalize_base(raw: Option<&str>) -> String {
 /// 渲染路径模板；未填时按主域派生默认文件名。
 ///
 /// 仍以 `/` 结尾的模板（历史配置未重保存）按目录兜底：拼上默认文件名，
-/// 与保存时补全后的路径一致。`suffix` 用完整文件名（`fullchain.cer` 等），
-/// 保持与 `certs/ssl/` 落盘命名同源。
+/// 与保存时补全后的路径一致。默认名统一按去通配裸域名（`*.example.com`
+/// → `example.com.fullchain.cer`，与 `{domain}` 占位符同语义；证书库
+/// `certs/ssl/` 落盘的 `_wildcard.` 前缀与部署侧脱钩）。`suffix` 用完整
+/// 文件名（`fullchain.cer` 等）。
 fn render_path(template: Option<&str>, domain: &str, suffix: &str) -> String {
-    let safe = domain_file_prefix(domain);
-    // `{domain}` 用户模板为去通配裸域；目录写法的默认名保持 `_wildcard` 同源。
     let bare = domain.strip_prefix("*.").unwrap_or(domain);
     match template.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(template) if template.ends_with('/') => format!("{template}{safe}.{suffix}"),
+        Some(template) if template.ends_with('/') => format!("{template}{bare}.{suffix}"),
         Some(template) => template.replace("{domain}", bare),
-        None => format!("{safe}.{suffix}"),
+        None => format!("{bare}.{suffix}"),
     }
 }
 
 /// 补全 WebDAV 路径字段的目录写法。
 ///
 /// 保存时由仓储层做同一补全；这里作为未重新保存的历史配置的执行期兜底。
-/// 主域前缀已知时补 `<prefix>.fullchain.cer` 等带前缀路径；未知时补成含
-/// `{domain}` 的占位模板，真实前缀在部署时按主域展开。
-pub(crate) fn normalize_webdav_config(value: &mut Value, prefix: Option<&str>) {
+/// 主域裸域名已知时补 `<裸域>.fullchain.cer` 等路径（去通配裸域，与
+/// `{domain}` 占位符同语义）；未知时补成含 `{domain}` 的占位模板，真实
+/// 域名在部署时按主域展开。
+pub(crate) fn normalize_webdav_config(value: &mut Value, bare: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
     super::normalize_joined_prefix(object, "base_path");
-    let [fullchain_name, ca_name, key_name] = match prefix {
-        Some(prefix) => [
-            format!("{prefix}.fullchain.cer"),
-            format!("{prefix}.ca.cer"),
-            format!("{prefix}.key"),
+    let [fullchain_name, ca_name, key_name] = match bare {
+        Some(bare) => [
+            format!("{bare}.fullchain.cer"),
+            format!("{bare}.ca.cer"),
+            format!("{bare}.key"),
         ],
         None => [
             "{domain}.fullchain.cer".to_owned(),
@@ -140,28 +141,6 @@ fn webdav_writes(
     }
     writes.push((key_url, materials.key_pem.clone()));
     writes
-}
-
-fn domain_file_prefix(domain: &str) -> String {
-    let normalized = if let Some(stripped) = domain.strip_prefix("*.") {
-        format!("_wildcard.{stripped}")
-    } else if domain == "*" {
-        "_wildcard".to_owned()
-    } else {
-        domain.to_owned()
-    };
-    let cleaned: String = normalized
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
-            _ => '_',
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "certificate".to_owned()
-    } else {
-        cleaned
-    }
 }
 
 #[async_trait]
@@ -221,7 +200,7 @@ impl DeploymentTarget for WebdavTarget {
         let mut normalized = input.clone();
         normalize_webdav_config(
             &mut normalized,
-            super::primary_domain_prefix(materials).as_deref(),
+            super::bare_primary_domain(materials).as_deref(),
         );
         let input: WebdavInput = parse_input(&normalized)?;
         let resolved = credentials
@@ -412,13 +391,13 @@ mod tests {
     }
 
     #[test]
-    fn wildcard_domains_use_the_wildcard_prefix() {
+    fn wildcard_domains_use_the_bare_domain() {
         let input = input(json!({ "credential_id": 1 }));
         let paths = webdav_paths(&input, "*.example.com", "", "https://dav.example.com");
 
-        assert!(paths[0].ends_with("/_wildcard.example.com.fullchain.cer"));
-        assert!(paths[1].ends_with("/_wildcard.example.com.ca.cer"));
-        assert!(paths[2].ends_with("/_wildcard.example.com.key"));
+        assert!(paths[0].ends_with("/example.com.fullchain.cer"));
+        assert!(paths[1].ends_with("/example.com.ca.cer"));
+        assert!(paths[2].ends_with("/example.com.key"));
     }
 
     #[test]
@@ -485,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_known_primary_domain_prefills_prefixed_paths() {
+    fn a_known_primary_domain_prefills_bare_paths() {
         let mut raw = json!({
             "credential_id": 1,
             "base_path": "/dav/certs/",
@@ -494,15 +473,12 @@ mod tests {
             "key_path": "/tmp/t1/"
         });
 
-        normalize_webdav_config(&mut raw, Some("_wildcard.example.com"));
+        normalize_webdav_config(&mut raw, Some("example.com"));
 
         assert_eq!(raw["base_path"], "dav/certs/");
-        assert_eq!(
-            raw["fullchain_path"],
-            "/tmp/t1/_wildcard.example.com.fullchain.cer"
-        );
-        assert_eq!(raw["ca_path"], "/tmp/t1/_wildcard.example.com.ca.cer");
-        assert_eq!(raw["key_path"], "/tmp/t1/_wildcard.example.com.key");
+        assert_eq!(raw["fullchain_path"], "/tmp/t1/example.com.fullchain.cer");
+        assert_eq!(raw["ca_path"], "/tmp/t1/example.com.ca.cer");
+        assert_eq!(raw["key_path"], "/tmp/t1/example.com.key");
     }
 
     #[test]
@@ -538,7 +514,8 @@ mod tests {
 
     #[test]
     fn explicit_templates_expand_domain_to_bare_domain() {
-        // 用户模板 `{domain}`：去通配裸域；目录写法保持 `_wildcard` 同源。
+        // 用户模板 `{domain}`：去通配裸域；目录写法同样按裸域派生默认名
+        // （与 {domain} 占位符同语义；证书库落盘的 _wildcard. 命名与部署侧脱钩）。
         let wildcard = "*.example.com";
         assert_eq!(
             render_path(Some("{domain}/fullchain.cer"), wildcard, "fullchain.cer"),
@@ -546,7 +523,7 @@ mod tests {
         );
         assert_eq!(
             render_path(Some("certs/"), wildcard, "key"),
-            "certs/_wildcard.example.com.key"
+            "certs/example.com.key"
         );
     }
 
