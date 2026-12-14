@@ -1,0 +1,1513 @@
+
+
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="证书自动签发与部署系统：ACME 申请、流水线编排、自动续期与部署">
+      
+      
+      
+      
+      
+      
+        <link rel="prev" href="../05-pipelines/">
+      
+      
+        <link rel="next" href="../07-deploy-targets/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.6">
+    
+    
+      
+        <title>DNS 提供商与传播检查 - AcmeCast</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.66234c7e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        跳转至
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="./.." title="AcmeCast" class="md-header__button md-logo" aria-label="AcmeCast" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">导航栏</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            AcmeCast
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              DNS 提供商与传播检查
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到浅色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到浅色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun-moon" viewBox="0 0 24 24"><path d="M12 2v2M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715M16 12a4 4 0 0 0-4-4M19 5l-1.256 1.256M20 12h2"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到深色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到跟随系统"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="切换到跟随系统" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">查找</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="查找">
+  <button type="button" class="md-search__button">
+    查找
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/jetsung/acmecast" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jetsung/acmecast
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="AcmeCast" class="md-nav__button md-logo" aria-label="AcmeCast" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    AcmeCast
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jetsung/acmecast" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jetsung/acmecast
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  首页
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  架构设计
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02-getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  快速开始
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03-configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  配置参考
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  凭据体系
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05-pipelines/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  流水线
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  DNS 提供商与传播检查
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  DNS 提供商与传播检查
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        内置提供商
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        写入与清理语义
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        传播等待
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="传播等待">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        权威 NS 直查（默认）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#doh" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        提供商感知的 DoH 排序
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#doh_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DoH 代理自动回退
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        自定义解析器（腾讯云手动配置）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dns_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        内置公共 DNS 清单
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#http-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        HTTP-01 的现状
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wildcard-cname" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        通配符与 CNAME 的排障
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="通配符与 CNAME 的排障">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zone-_acme-challenge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        泛解析（<code>*.&lt;zone&gt;</code>）不要把 <code>_acme-challenge</code> 也套进去
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cname-txt" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>CNAME</code> 与 <code>TXT</code> 同名互斥
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#domain-alias-cname" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        domain-alias 模式（CNAME 目标不带挑战前缀）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acme-dns-domain-alias" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        acme-dns 凭据的接入（domain-alias 模式的典型场景）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07-deploy-targets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  部署目标
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08-scheduling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  定时调度与自动续期
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../09-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  REST API
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../10-certificates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  证书管理
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../11-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  数据库与数据目录
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../12-development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  本地开发
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../13-docker-deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Docker 部署
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../14-docker-image/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Docker 镜像
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../15-troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  排障与已知限制
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../16-favicon-logo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Favicon LOGO 生成提示词
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        内置提供商
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        写入与清理语义
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        传播等待
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="传播等待">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        权威 NS 直查（默认）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#doh" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        提供商感知的 DoH 排序
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#doh_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DoH 代理自动回退
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        自定义解析器（腾讯云手动配置）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dns_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        内置公共 DNS 清单
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#http-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        HTTP-01 的现状
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wildcard-cname" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        通配符与 CNAME 的排障
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="通配符与 CNAME 的排障">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zone-_acme-challenge" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        泛解析（<code>*.&lt;zone&gt;</code>）不要把 <code>_acme-challenge</code> 也套进去
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cname-txt" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>CNAME</code> 与 <code>TXT</code> 同名互斥
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#domain-alias-cname" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        domain-alias 模式（CNAME 目标不带挑战前缀）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acme-dns-domain-alias" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        acme-dns 凭据的接入（domain-alias 模式的典型场景）
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="dns">DNS 提供商与传播检查<a class="headerlink" href="#dns" title="Permanent link">&para;</a></h1>
+<p>DNS-01 挑战的生命周期：<strong>写入 TXT 记录 → 等传播 → 通知 CA 验证 →
+无论成败都清理记录</strong>。记录名为 <code>_acme-challenge.&lt;域名&gt;</code>（通配符去掉 <code>*.</code>），
+记录值为 key authorization 的 SHA-256 摘要（base64url 无填充）。</p>
+<h2 id="_1">内置提供商<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>type_id</th>
+<th>展示名</th>
+<th>凭据字段</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cloud.cloudflare</code></td>
+<td>Cloudflare</td>
+<td><code>api_token</code></td>
+<td>V4 REST API，Bearer 认证；先按 zone 换 zone_id；删除只删值相同的记录</td>
+</tr>
+<tr>
+<td><code>cloud.aliyun</code></td>
+<td>阿里云 DNS</td>
+<td><code>access_key_id</code>、<code>access_key_secret</code></td>
+<td>RPC 风格 API（HMAC-SHA1 签名）；TTL 被 clamp 到 600–86400（低于 600 阿里云直接 400）</td>
+</tr>
+<tr>
+<td><code>cloud.tencent</code></td>
+<td>腾讯云 DNSPod</td>
+<td><code>secret_id</code>、<code>secret_key</code>、<code>account_site</code></td>
+<td>API 3.0（TC3-HMAC-SHA256 签名）；<code>account_site</code> 选 <code>cn</code>/<code>intl</code>（国内/国际站）；TTL 下限 600（免费/标准版报 <code>LimitExceeded.RecordTtlLimit</code>）</td>
+</tr>
+<tr>
+<td><code>dns.tencent-eo</code></td>
+<td>腾讯云 EdgeOne</td>
+<td><code>secret_id</code>、<code>secret_key</code>、<code>account_site</code></td>
+<td>共用腾讯云 API 3.0 签名基础，换 EdgeOne 服务名与 Action；<code>DescribeZones</code> 查 zone 是否已接入 EdgeOne</td>
+</tr>
+<tr>
+<td><code>dns.acme-dns</code></td>
+<td>acme-dns（自建）</td>
+<td><code>api_url</code>、<code>username</code>、<code>password</code>、<code>subdomain</code></td>
+<td>自建 <a href="https://github.com/acme-dns/acme-dns">acme-dns</a> 服务；只有 <code>POST /update</code>（覆盖写）与 <code>GET /health</code>，<strong>无查询/删除接口</strong>——写前残留检查与传播等待的提供商侧确认均跳过（写入即服务端收下，首轮进解析器阶段），清理为 no-op；无 zone 概念，不参与自动选择，须显式指定 <code>dns_credential_id</code>；凭据「测试」以探针 update 验证，会<strong>覆盖该账号当前 TXT 值</strong>（见<a href="../04-credentials/">凭据</a>）</td>
+</tr>
+</tbody>
+</table>
+<p>通用行为：</p>
+<ul>
+<li>凭据反序列化前对所有字符串字段 <strong>trim 首尾空白</strong>（粘贴带换行不致认证失败）。</li>
+<li><code>create_txt</code> / <code>delete_txt</code> 幂等：记录本不存在视为成功。</li>
+<li>zone 由调用方显式给出，不从记录名推导（公共后缀如 <code>.co.uk</code> 会推错）。</li>
+</ul>
+<h2 id="_2">写入与清理语义<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<p><code>cert.apply</code> 对每个授权域名执行：</p>
+<ol>
+<li>写前先查：同值记录已存在 → 幂等跳过；<strong>异值残留 → 直接报错</strong>（防止 CA
+   读到旧值验签失败）。</li>
+<li>写入 TXT 记录。</li>
+<li>等传播（见下，可用 <code>wait_propagation=false</code> 关闭）。</li>
+<li>通知 CA 挑战就绪。</li>
+<li><strong>无论成败都清理</strong>：action 失败报原始错误（清理失败只 warn）；成功但清理
+   失败则优先报清理错误。</li>
+</ol>
+<h2 id="_3">传播等待<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
+<p>默认策略：先向 <strong>provider 侧</strong>确认记录确实写入，再检查解析器可见性。
+默认间隔 5 秒、总超时 120 秒；单次解析器查询上限 5 秒。</p>
+<h3 id="ns">权威 NS 直查（默认）<a class="headerlink" href="#ns" title="Permanent link">&para;</a></h3>
+<p><strong>默认不走公共 DoH</strong>，而是直查权威 NS：</p>
+<ol>
+<li>经可信公共引导 DNS（阿里 223.5.5.5、腾讯 119.29.29.29、114、百度、
+   1.1.1.1、8.8.8.8、9.9.9.9 等，仅一跳）查出 zone 的 NS 委派及其 A/AAAA。</li>
+<li>对每台 NS 直接查 TXT/CNAME。</li>
+</ol>
+<p>判定规则：</p>
+<ul>
+<li><strong>全部应答 NS 一致</strong>才算可见（anycast POP 有同步延迟，防 CA 打到滞后 POP
+  吃 NXDOMAIN）；单台失败跳过，全部失败才报错。</li>
+<li>NXDOMAIN/NODATA 是合法的「还没有」，继续等。</li>
+<li>CNAME 也只信权威直查：全部 NS 给出同一 CNAME 才跟随（支持挑战记录独立
+  托管到别的 zone）。</li>
+</ul>
+<p>不走公共 DoH 的原因：公共解析器的 NXDOMAIN 负缓存（SOA minimum 通常
+600–1800 秒）会让「写入 → 删除 → 重试」的第二次尝试稳定查不到新值。</p>
+<h3 id="doh">提供商感知的 DoH 排序<a class="headerlink" href="#doh" title="Permanent link">&para;</a></h3>
+<p>传播等待的分阶段回退（阶段 &#8532;）使用全量 DNS + DoH 集合，按提供商标识感知排序：首选提供商对应的同厂商 DoH 端点排第一，其余按固定序兜底。排序规则：</p>
+<table>
+<thead>
+<tr>
+<th>提供商</th>
+<th>首选 DoH</th>
+<th>兜底序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cloudflare</code></td>
+<td>Cloudflare</td>
+<td>Cloudflare → 阿里 → 腾讯 → Google</td>
+</tr>
+<tr>
+<td><code>aliyun</code></td>
+<td>阿里</td>
+<td>阿里 → Cloudflare → 腾讯 → Google</td>
+</tr>
+<tr>
+<td><code>tencent</code> / <code>tencent-eo</code></td>
+<td>腾讯</td>
+<td>腾讯 → Cloudflare → 阿里 → Google</td>
+</tr>
+<tr>
+<td>其他 / 未传参</td>
+<td>—</td>
+<td>Cloudflare → 阿里 → 腾讯 → Google</td>
+</tr>
+</tbody>
+</table>
+<p>"任意一家可见即就绪"的判定语义不变——<code>probe_resolvers</code> 逐个查，命中即返回。<code>ACMECAST_DOH_RESOLVERS</code> 显式设置时提供商感知分支不生效，按环境变量语义构造集合（<code>none</code> 即跳过解析器阶段）。</p>
+<h3 id="doh_1">DoH 代理自动回退<a class="headerlink" href="#doh_1" title="Permanent link">&para;</a></h3>
+<p>DoH 解析器没有凭据关联，无法像凭据那样逐条配代理。配置了全局代理（<code>config.toml</code> 的 <code>[proxy] url</code> 或环境变量 <code>ACMECAST_PROXY_URL</code>，见<a href="../03-configuration/">配置</a>的「全局代理」）时，DoH 传输层的行为：</p>
+<ul>
+<li><strong>初始直连</strong>：留空即直连的语义不变，不会默认走代理；</li>
+<li><strong>直连失败经代理重试一次</strong>：DoH 端点直连查询发生网络不可用（超时/连接拒绝/TLS 失败等）后，自动经全局代理重试该端点一次；重试成功（命中或未命中）则清零该端点的连续失败计数，并缓存「需经代理」偏好；</li>
+<li><strong>偏好跨段保留</strong>：缓存偏好后，后续轮次与后续阶段（命中单家段 → 末段整组）直接用代理传输层查询，不再每轮重复直连探测；偏好仅本轮传播会话内有效，下次运行重新学习；</li>
+<li><strong>重试仍失败照常计熔断</strong>：直连失败 + 代理回退失败 = 2 次连续失败，下一轮再失败即第 3 次触发熔断剔除，不会无限重试；</li>
+<li><strong>仅影响 DoH 解析器</strong>：权威 NS 直查与 <code>all_dns</code> 阶段的传输层不受影响，仍直连；未配置全局代理时完全不做回退，行为与本机制引入前一致。</li>
+</ul>
+<h3 id="_4">自定义解析器（腾讯云手动配置）<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h3>
+<p>显式设置后改用配置而非权威直查。腾讯云用户在国内环境建议追加腾讯 DoH
+以提升可达性，<code>data/config.toml</code> 与 <code>acmecast-server config init</code> 模板已附
+可直接取消注释的片段：</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">[[resolvers]]</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"doh"</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">endpoint</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://doh.pub/dns-query"</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"腾讯 DNSPod"</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="k">[[resolvers]]</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">type</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"doh"</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">endpoint</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://1.12.12.12/dns-query"</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"腾讯 DNSPod（IP 直连）"</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="c1"># 传统 UDP 53（目前仅校验，传输层未实现；配置后告警跳过，留作清单备用）</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="c1"># [[resolvers]]</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># type = "dns"</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="c1"># endpoint = "119.29.29.29"</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="c1"># name = "腾讯 DNSPod"</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="c1"># [[resolvers]]</span>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="c1"># type = "dns"</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="c1"># endpoint = "119.28.28.28"</span>
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="c1"># name = "腾讯 DNSPod"</span>
+</span></code></pre></div>
+<p>环境变量等价写法：</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ACMECAST_DOH_RESOLVERS</span><span class="o">=</span><span class="s2">"腾讯 DoH=https://doh.pub/dns-query,https://1.12.12.12/dns-query"</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="c1"># 跳过传播等待（不推荐）：export ACMECAST_DOH_RESOLVERS=none</span>
+</span></code></pre></div>
+<ul>
+<li>环境变量 <code>ACMECAST_DOH_RESOLVERS</code>：逗号分隔的 <code>名称=端点</code>（或仅端点）；
+  <strong><code>none</code> = 跳过传播等待</strong>（provider 确认写入后立即让 CA 验证，不推荐）。</li>
+<li>config.toml 的 <code>[[resolvers]]</code> 段，见<a href="../03-configuration/">配置参考</a>。</li>
+<li>合并顺序：内置 → config 条目 → 环境变量，按归一化端点去重。</li>
+</ul>
+<p>此模式下<strong>任一</strong>解析器看到记录即算就绪（要求全部看到会被最慢/不可达的
+拖死）；查询失败按「不可达」归并，不参与判定。</p>
+<p>超时错误会区分两种形态：「提供商侧没认」与「解析器没看到/不可达」，排障时
+先确认是哪种。</p>
+<h2 id="dns_1">内置公共 DNS 清单<a class="headerlink" href="#dns_1" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>UDP 53</strong>：223.5.5.5、223.6.6.6、119.29.29.29、114.114.114.114、
+  114.114.115.115、180.76.76.76、1.1.1.1、8.8.8.8、9.9.9.9、149.112.112.112
+  （含 <code>dnsdata/dns_servers.txt</code> 中收录的腾讯 <code>119.28.28.28</code> / <code>119.29.29.29</code> 体系）</li>
+<li><strong>DoH</strong>：dns.alidns.com、doh.pub、1.12.12.12、120.53.53.53、223.5.5.5、
+  dns.google、cloudflare-dns.com、1.1.1.1（均 <code>/dns-query</code>）
+  （其中 <code>doh.pub</code> / <code>1.12.12.12</code> / <code>120.53.53.53</code> 为腾讯 DNSPod 公共 DoH）</li>
+</ul>
+<blockquote>
+<p>腾讯 DoH 端点说明：<code>https://doh.pub/dns-query</code> 与 <code>https://1.12.12.12/dns-query</code>
+/ <code>https://120.53.53.53/dns-query</code> 同源（DNSPod），前者走域名便于证书校验，
+后者走 IP 直连在 DNS 劫持环境更稳；按网络环境二选一或并存均可。</p>
+</blockquote>
+<h2 id="http-01">HTTP-01 的现状<a class="headerlink" href="#http-01" title="Permanent link">&para;</a></h2>
+<p>HTTP-01 目前只有<strong>材料计算</strong>能力（token、<code>/.well-known/acme-challenge/&lt;token&gt;</code>
+路径、key authorization 响应体），没有投放通道。<code>cert.apply</code> 的 <code>challenge</code>
+输入已收窄为唯一值 <code>dns-01</code>（表单下拉不再出现 HTTP-01，提交 <code>http-01</code> 会被
+schema 校验拒绝）；申请证书请使用 DNS-01。</p>
+<h2 id="wildcard-cname">通配符与 CNAME 的排障<a class="headerlink" href="#wildcard-cname" title="Permanent link">&para;</a></h2>
+<h3 id="zone-_acme-challenge">泛解析（<code>*.&lt;zone&gt;</code>）不要把 <code>_acme-challenge</code> 也套进去<a class="headerlink" href="#zone-_acme-challenge" title="Permanent link">&para;</a></h3>
+<p>最常见的误用：为了把 <code>*.example.com</code> 全指向一台服务器，配了</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>*.example.com.  CNAME  oversea.example.net.
+</span></code></pre></div>
+<p><code>_acme-challenge.example.com</code> 上<strong>没有显式节点</strong>时，按 <code>RFC 4592</code> 它会被上面的通配 <code>CNAME</code> <strong>合成</strong>出来：</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>_acme-challenge.example.com.  CNAME  oversea.example.net.
+</span></code></pre></div>
+<p>此后对 <code>_acme-challenge.example.com</code> 查 <code>TXT</code>，权威 NS 回的是 <code>CNAME</code>，<code>DNS-01</code> 永远拿不到 <code>TXT</code>，日志可能是 <code>已在权威/公共解析器可见</code>（本机 DoH 命中 CNAME 的 <code>NOERROR</code>）但 CA <code>secondary validation: No TXT record found</code>。</p>
+<p><strong>修复：</strong></p>
+<ol>
+<li>不要给 <code>_acme-challenge</code> 建显式的 <code>CNAME</code>，只保留 <code>*.example.com</code> 的那条。</li>
+<li><code>acmecast</code> 往原区写入 <code>_acme-challenge.example.com TXT</code> 成功后，该名字上就有了<strong>显式节点</strong>，按 <code>RFC 4592</code> 它会<strong>压掉通配</strong>，再查 <code>TXT</code> 就只回 <code>TXT</code>、不回 <code>CNAME</code> 了。验证时请直查权威 NS：</li>
+</ol>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>dig @权威NS TXT _acme-challenge.example.com
+</span></code></pre></div>
+<p>确认只回 <code>TXT</code> 不回 <code>CNAME</code> 后再触发流水线。
+3. 若想彻底不纠结，把泛解析从 <code>CNAME</code> 改成 <code>A</code> 到目标 IP，业务效果等同，且 <code>_acme-challenge</code> 天然不受影响。</p>
+<h3 id="cname-txt"><code>CNAME</code> 与 <code>TXT</code> 同名互斥<a class="headerlink" href="#cname-txt" title="Permanent link">&para;</a></h3>
+<p><code>CNAME</code> 的语义是“此名别处定”（RFC 1034），同名处<strong>不允许</strong>再有 <code>TXT</code>。已有 <code>CNAME</code> 时，往同名写 <code>TXT</code> 要么被 <code>DNS</code> 服务商拒绝，要么写入成功但递归查询时 <code>CNAME</code> 会<strong>遮蔽</strong> <code>TXT</code> —— <code>acmecast</code> 的权威直查会同时取 <code>TXT + CNAME</code>，<code>CNAME</code> 存在时按 <code>CA</code> 的跟随语义跟到目标区（<a href="https://github.com/jetsung/acmecast/blob/dev/crates/acmecast-dns/src/authoritative.rs#L104">authoritative.rs:104</a>），原区 <code>TXT</code> 对验证者不可见。</p>
+<p><strong>规则：</strong> 挑战委托（<code>_acme-challenge.x CNAME _acme-challenge.y.</code>）是允许的，但它要求<strong>目标区</strong>上能查到 <code>TXT</code>；<strong>业务泛 <code>CNAME</code> 与挑战 <code>TXT</code> 混在同名上是不允许的</strong>。<a href="../15-troubleshooting/">故障排查</a>有 <code>CNAME</code> 遮蔽的最小复现与 <code>dig</code> 排查步骤。</p>
+<h3 id="domain-alias-cname">domain-alias 模式（CNAME 目标不带挑战前缀）<a class="headerlink" href="#domain-alias-cname" title="Permanent link">&para;</a></h3>
+<p>CNAME 目标<strong>可以不带</strong> <code>_acme-challenge.</code> 前缀——即 challenge 委托形如
+<code>_acme-challenge.a.com CNAME myalias.b.com.</code>（目标 <code>myalias.b.com</code> 是任意
+自由命名的名字）。这是 domain-alias 模式，此时不要用
+<code>dns_zone</code> 表达（那会把写入名固定为 <code>_acme-challenge.&lt;dns_zone&gt;</code>，与
+CNAME 目标对不上），而应填 <code>dns_alias: myalias.b.com</code>：写入名直接取该值，
+<code>dns_zone</code> 仍填目标所属 zone（<code>b.com</code>）且<strong>必须显式给出</strong>。两种模式的
+CNAME 形态与字段对照：</p>
+<table>
+<thead>
+<tr>
+<th>CNAME 形态</th>
+<th>acmecast 字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_acme-challenge.a.com → _acme-challenge.b.com</code>（challenge-alias 模式）</td>
+<td><code>dns_zone: b.com</code></td>
+</tr>
+<tr>
+<td><code>_acme-challenge.a.com → myalias.b.com</code>（domain-alias 模式）</td>
+<td><code>dns_alias: myalias.b.com</code> + <code>dns_zone: b.com</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="acme-dns-domain-alias">acme-dns 凭据的接入（domain-alias 模式的典型场景）<a class="headerlink" href="#acme-dns-domain-alias" title="Permanent link">&para;</a></h3>
+<p>自建 acme-dns 的写入目标恒为注册返回的 <code>fulldomain</code>（不带 <code>_acme-challenge.</code> 前缀），
+因此它<strong>只能</strong>走 domain-alias 模式。接入三步：</p>
+<ol>
+<li>在 acme-dns 上注册账号（<code>POST {api_url}/register</code>），得到
+   <code>username</code> / <code>password</code> / <code>fulldomain</code> / <code>subdomain</code>，四元组原样填进
+   <code>dns.acme-dns</code> 凭据；</li>
+<li>在授权域名的 DNS 服务商处建 CNAME：
+   <code>_acme-challenge.&lt;授权域名&gt; → &lt;fulldomain&gt;</code>（目标不带挑战前缀）；</li>
+<li>流水线 <code>cert.apply</code>：<code>dns_credential_id</code> 指向该凭据、
+   <code>dns_alias</code> 填 <code>fulldomain</code>、<code>dns_zone</code> 填服务器 ACME zone
+   （<code>fulldomain</code> 去掉 subdomain 段，如 <code>fulldomain = xxx.acme.example.org</code>
+   则 <code>dns_zone: acme.example.org</code>）。</li>
+</ol>
+<p>示例：<code>fulldomain = 4104321c-….acme.example.edu</code>、授权域名 <code>test1.example.edu</code>：</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>_acme-challenge.test1.example.edu  CNAME  4104321c-….acme.example.edu.
+</span></code></pre></div>
+<p>流水线字段：<code>dns_alias: 4104321c-….acme.example.edu</code>、<code>dns_zone: acme.example.edu</code>。</p>
+<p><strong>注意事项：</strong></p>
+<ul>
+<li><strong>同一账号同一时间只服务一个挑战</strong>：acme-dns 的 TXT 槽位是单账号单值的
+  （rolling update 保留新旧两条以支持裸域+通配符双挑战），并发挑战会互相
+  覆盖。多个域名可共用账号串行签发，或每域名注册独立账号。</li>
+<li><strong>凭据「测试」会覆盖 TXT 值</strong>：探针写入后无法恢复（无查询接口），挑战
+  进行中勿点测试。</li>
+<li><strong>无 zone 概念</strong>：acme-dns 不参与 DNS 提供商自动选择（zone 托管探测不支持），
+  <code>dns_credential_id</code> 必须显式指定。</li>
+<li>传播等待不做提供商侧确认（无查询接口），写入成功后直接按解析器可见性判定；
+  CNAME 链由授权域名一侧出发跟随，与既有委派语义一致。</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  回到页面顶部
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="页脚" >
+        
+          
+          <a href="../05-pipelines/" class="md-footer__link md-footer__link--prev" aria-label="上一页: 流水线">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                上一页
+              </span>
+              <div class="md-ellipsis">
+                流水线
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../07-deploy-targets/" class="md-footer__link md-footer__link--next" aria-label="下一页: 部署目标">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                下一页
+              </span>
+              <div class="md-ellipsis">
+                部署目标
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy;  Jetsung Chan · Apache-2.0
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["announce.dismiss","content.code.annotate","content.code.copy","content.code.select","content.footnote.tooltips","content.tabs.link","content.tooltips","navigation.footer","navigation.indexes","navigation.instant","navigation.instant.prefetch","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.highlight"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"已复制","clipboard.copy":"复制","clipboard.error":"Could not copy to clipboard","search.result.more.one":"在该页上还有 1 个符合条件的结果","search.result.more.other":"在该页上还有 # 个符合条件的结果","search.result.none":"没有找到符合条件的结果","search.result.one":"找到 1 个符合条件的结果","search.result.other":"# 个符合条件的结果","search.result.placeholder":"键入以开始搜索","search.result.term.missing":"缺少","select.version":"选择当前版本"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      
+      
+    
+  </body>
+</html>
